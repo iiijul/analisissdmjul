@@ -618,10 +618,24 @@ def inject_css(t: dict):
             border-color: {t["border"]} !important;
             color: {t["text"]} !important;
         }}
-        [data-baseweb="select"] *,
+        [data-baseweb="select"] input,
+        [data-baseweb="select"] [role="combobox"],
         [data-baseweb="input"] input {{
             color: {t["text"]} !important;
             -webkit-text-fill-color: {t["text"]} !important;
+        }}
+        /* Multiselect filter tags: crisp white text & close icon on royal blue in Light & Dark Mode */
+        [data-baseweb="tag"] {{
+            background-color: #2563EB !important;
+            border: 1px solid #1D4ED8 !important;
+            color: #FFFFFF !important;
+        }}
+        [data-baseweb="tag"] *,
+        [data-baseweb="tag"] span,
+        [data-baseweb="tag"] svg {{
+            color: #FFFFFF !important;
+            fill: #FFFFFF !important;
+            -webkit-text-fill-color: #FFFFFF !important;
         }}
         [data-baseweb="popover"] [data-baseweb="menu"],
         [data-baseweb="popover"] ul {{
