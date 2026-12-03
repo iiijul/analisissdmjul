@@ -30,14 +30,16 @@ Anda tidak perlu menginstal Python di laptop. Cukup ikuti 4 langkah ini:
 
 1. **Siapkan Repository Kosong di GitHub**
    - Buat repository baru di akun GitHub Anda (misal: `analisissdmjul`) — **jangan centang** *"Add a README file"*.
-   - Buat Personal Access Token (PAT) di **GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens** dengan akses ke repo tersebut dan izin **Contents: Read and write**.
+   - Buat Personal Access Token (PAT) di **GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens**:
+     - Pada **Repository access**, pilih **Only select repositories** → pilih repo baru Anda.
+     - Buka dropdown **Permissions → Repository permissions → Contents** → ubah menjadi **Read and write** → klik **Generate token**, lalu **langsung salin tokennya** (`github_pat_...`) karena hanya tampil sekali.
 
 2. **Buka Notebook & Simpan `GITHUB_TOKEN`**
-   - Klik tombol **Open in Colab** di bagian atas halaman ini.
-   - Klik ikon kunci (**Secrets**) di sidebar kiri Google Colab → tambahkan secret bernama `GITHUB_TOKEN` berisi token GitHub Anda → **aktifkan sakelar *Notebook access***.
+   - Klik tombol **Open in Colab** di bagian atas halaman ini. *(Jika saat menjalankan sel muncul pop-up "This notebook was not authored by Google", klik **Run anyway**.)*
+   - Klik ikon kunci (**Secrets**) di sidebar kiri Google Colab → tambahkan secret bernama `GITHUB_TOKEN` berisi token yang baru disalin → **aktifkan sakelar *Notebook access***.
 
 3. **Isi Form Cell 0 & Jalankan Semua Sel**
-   - Pada **Cell 0 (`Konfigurasi GitHub Anda`)**, isi `TARGET_USER` (username GitHub Anda) dan `TARGET_REPO` (nama repo kosong Anda).
+   - Pada **Cell 0 (`Konfigurasi GitHub Anda`)**, isi `TARGET_USER` (username GitHub Anda) dan `TARGET_REPO` (nama repo kosong Anda). **Anda HANYA perlu mengisi Cell 0 — jangan ubah kode di Cell 1 sampai sel terakhir.**
    - Klik **Runtime → Run all** (atau jalankan sel satu per satu). Notebook otomatis meng-clone template lengkap (termasuk `app.py`, `requirements.txt`, dan `.streamlit/config.toml`), mengunduh dataset Kaggle, melatih model, lalu mem-push semuanya ke repo GitHub Anda dengan aman.
 
 4. **Deploy Gratis ke Streamlit Community Cloud**
