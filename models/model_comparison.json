@@ -1,47 +1,50 @@
 {
   "selected_model": "Random Forest",
-  "selection_criterion": "Composite HR Score tertinggi (50% Test ROC-AUC + 50% F1-Score Resign) untuk menyeimbangkan akurasi peringkat risiko & deteksi dini resign",
+  "selection_criterion": "CV Composite HR Score tertinggi (50% CV ROC-AUC + 50% CV F1-Score Resign) dihitung murni via 5-Fold Stratified CV pada X_train tanpa menyentuh X_test",
   "threshold": 0.4,
   "comparison": [
     {
       "model": "Random Forest",
-      "cv_roc_auc": 80.3,
-      "test_roc_auc": 77.54,
-      "accuracy": 79.25,
-      "recall": 59.57,
-      "precision": 40.0,
-      "f1_score": 47.86,
-      "composite_score": 62.7
-    },
-    {
-      "model": "Extra Trees",
-      "cv_roc_auc": 78.45,
-      "test_roc_auc": 77.41,
-      "accuracy": 72.79,
-      "recall": 72.34,
-      "precision": 33.66,
-      "f1_score": 45.95,
-      "composite_score": 61.68
-    },
-    {
-      "model": "Logistic Regression",
-      "cv_roc_auc": 81.06,
-      "test_roc_auc": 76.95,
-      "accuracy": 65.65,
-      "recall": 74.47,
-      "precision": 28.23,
-      "f1_score": 40.94,
-      "composite_score": 58.94
+      "cv_roc_auc": 80.0,
+      "cv_accuracy": 81.38,
+      "cv_recall": 55.79,
+      "cv_precision": 43.98,
+      "cv_f1": 49.19,
+      "cv_composite": 64.59
     },
     {
       "model": "Gradient Boosting",
-      "cv_roc_auc": 80.1,
-      "test_roc_auc": 78.27,
-      "accuracy": 84.69,
-      "recall": 29.79,
-      "precision": 53.85,
-      "f1_score": 38.36,
-      "composite_score": 58.31
+      "cv_roc_auc": 79.69,
+      "cv_accuracy": 86.73,
+      "cv_recall": 38.42,
+      "cv_precision": 65.18,
+      "cv_f1": 48.34,
+      "cv_composite": 64.02
+    },
+    {
+      "model": "Logistic Regression",
+      "cv_roc_auc": 80.84,
+      "cv_accuracy": 66.75,
+      "cv_recall": 81.58,
+      "cv_precision": 30.33,
+      "cv_f1": 44.22,
+      "cv_composite": 62.53
+    },
+    {
+      "model": "Extra Trees",
+      "cv_roc_auc": 77.8,
+      "cv_accuracy": 72.7,
+      "cv_recall": 64.74,
+      "cv_precision": 32.63,
+      "cv_f1": 43.39,
+      "cv_composite": 60.59
     }
-  ]
+  ],
+  "holdout_metrics": {
+    "roc_auc": 77.54,
+    "accuracy": 79.25,
+    "recall": 59.57,
+    "precision": 40.0,
+    "f1_score": 47.86
+  }
 }

@@ -14,7 +14,7 @@ from sklearn.ensemble import (
 )
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_score, roc_auc_score
-from sklearn.model_selection import StratifiedKFold, cross_val_score, train_test_split
+from sklearn.model_selection import StratifiedKFold, cross_val_predict, train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
@@ -649,42 +649,50 @@ def _train_and_benchmark(df: pd.DataFrame):
         ]),
     }
     cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
-    rows, fitted = [], {}
+    rows = []
     for name, pipe in candidates.items():
-        cv_auc = cross_val_score(pipe, X_train, y_train, cv=cv, scoring="roc_auc", n_jobs=-1).mean() * 100
-        pipe.fit(X_train, y_train)
-        y_prob = pipe.predict_proba(X_test)[:, 1]
-        y_pred = (y_prob >= THRESHOLD).astype(int)
-        test_auc = roc_auc_score(y_test, y_prob) * 100
-        acc = accuracy_score(y_test, y_pred) * 100
-        rec = recall_score(y_test, y_pred) * 100
-        prec = precision_score(y_test, y_pred, zero_division=0) * 100
-        f1 = f1_score(y_test, y_pred, zero_division=0) * 100
-        comp = 0.5 * test_auc + 0.5 * f1
+        oof_prob = cross_val_predict(pipe, X_train, y_train, cv=cv, method="predict_proba", n_jobs=-1)[:, 1]
+        oof_pred = (oof_prob >= THRESHOLD).astype(int)
+        cv_auc = roc_auc_score(y_train, oof_prob) * 100
+        cv_acc = accuracy_score(y_train, oof_pred) * 100
+        cv_rec = recall_score(y_train, oof_pred) * 100
+        cv_prec = precision_score(y_train, oof_pred, zero_division=0) * 100
+        cv_f1 = f1_score(y_train, oof_pred, zero_division=0) * 100
+        cv_comp = 0.5 * cv_auc + 0.5 * cv_f1
         rows.append({
             "model": name,
             "cv_roc_auc": round(float(cv_auc), 2),
-            "test_roc_auc": round(float(test_auc), 2),
-            "accuracy": round(float(acc), 2),
-            "recall": round(float(rec), 2),
-            "precision": round(float(prec), 2),
-            "f1_score": round(float(f1), 2),
-            "composite_score": round(float(comp), 2),
+            "cv_accuracy": round(float(cv_acc), 2),
+            "cv_recall": round(float(cv_rec), 2),
+            "cv_precision": round(float(cv_prec), 2),
+            "cv_f1": round(float(cv_f1), 2),
+            "cv_composite": round(float(cv_comp), 2),
         })
-        fitted[name] = pipe
 
-    rows = sorted(rows, key=lambda r: r["composite_score"], reverse=True)
+    rows = sorted(rows, key=lambda r: r["cv_composite"], reverse=True)
     best_name = rows[0]["model"]
+    best_pipe = candidates[best_name]
+    best_pipe.fit(X_train, y_train)
+    test_prob = best_pipe.predict_proba(X_test)[:, 1]
+    test_pred = (test_prob >= THRESHOLD).astype(int)
+    holdout_metrics = {
+        "roc_auc": round(float(roc_auc_score(y_test, test_prob) * 100), 2),
+        "accuracy": round(float(accuracy_score(y_test, test_pred) * 100), 2),
+        "recall": round(float(recall_score(y_test, test_pred) * 100), 2),
+        "precision": round(float(precision_score(y_test, test_pred, zero_division=0) * 100), 2),
+        "f1_score": round(float(f1_score(y_test, test_pred, zero_division=0) * 100), 2),
+    }
     meta = {
         "selected_model": best_name,
         "selection_criterion": (
-            "Composite HR Score tertinggi (50% Test ROC-AUC + 50% F1-Score Resign) "
-            "untuk menyeimbangkan akurasi peringkat risiko & deteksi dini resign"
+            "CV Composite HR Score tertinggi (50% CV ROC-AUC + 50% CV F1-Score Resign) "
+            "dihitung murni via 5-Fold Stratified CV pada X_train tanpa menyentuh X_test"
         ),
         "threshold": THRESHOLD,
         "comparison": rows,
+        "holdout_metrics": holdout_metrics,
     }
-    return fitted[best_name], meta
+    return best_pipe, meta
 
 
 @st.cache_resource
@@ -696,7 +704,8 @@ def load_or_train_model(df: pd.DataFrame):
             loaded_model = joblib.load(model_path)
             with open(meta_path, "r", encoding="utf-8") as f:
                 loaded_meta = json.load(f)
-            return loaded_model, loaded_meta
+            if "holdout_metrics" in loaded_meta:
+                return loaded_model, loaded_meta
         except Exception:
             pass
     return _train_and_benchmark(df)
@@ -706,7 +715,8 @@ df = load_data()
 model, model_meta = load_or_train_model(df)
 selected_model_name = model_meta["selected_model"]
 comparison_df = pd.DataFrame(model_meta["comparison"])
-best_metrics = comparison_df[comparison_df["model"] == selected_model_name].iloc[0]
+best_cv = comparison_df[comparison_df["model"] == selected_model_name].iloc[0]
+holdout_metrics = model_meta["holdout_metrics"]
 
 # --- SIDEBAR: THEME TOGGLE & FILTERS ---
 st.sidebar.markdown("### :material/contrast: Tampilan")
@@ -1103,13 +1113,14 @@ fig.show()''',
 
 # ==================== TAB 3: MODELING & SIMULATOR ====================
 with tab3:
-    st.subheader("1. Perbandingan & Pemilihan Model (Model Selection)")
+    st.subheader("1. Perbandingan & Pemilihan Model (5-Fold CV — Bebas Test Leakage)")
     st.write(
-        "Untuk memastikan pilihan algoritma berbasis bukti (bukan asumsi satu model), kami membandingkan **4 model klasifikasi** "
-        "pada split *stratified* 80/20 yang sama dengan validasi **5-Fold Stratified Cross-Validation** pada 13 fitur utama SDM."
+        "Untuk memastikan pemilihan algoritma objektif dan **bebas *data leakage***, kami membandingkan **4 model klasifikasi** "
+        "menggunakan **5-Fold Stratified Cross-Validation pada data latih (`X_train`, 80%) saja**. "
+        "Data uji (`X_test`, 20%) tidak disentuh selama pemilihan model dan hanya dipakai sekali di akhir untuk evaluasi netral."
     )
 
-    # Model Comparison HTML Table
+    # Model Comparison HTML Table (5-Fold CV on X_train)
     cmp_rows_html = ""
     for _, r in comparison_df.iterrows():
         is_best = r["model"] == selected_model_name
@@ -1119,30 +1130,29 @@ with tab3:
             f"<tr{row_cls}>"
             f"<td><b>{html.escape(str(r['model']))}</b>{badge}</td>"
             f"<td>{r['cv_roc_auc']:.2f}%</td>"
-            f"<td>{r['test_roc_auc']:.2f}%</td>"
-            f"<td>{r['accuracy']:.2f}%</td>"
-            f"<td>{r['recall']:.2f}%</td>"
-            f"<td>{r['precision']:.2f}%</td>"
-            f"<td>{r['f1_score']:.2f}%</td>"
-            f"<td style='color:{t['safe'] if is_best else t['text']};font-weight:800;'>{r['composite_score']:.2f}</td>"
+            f"<td>{r['cv_accuracy']:.2f}%</td>"
+            f"<td>{r['cv_recall']:.2f}%</td>"
+            f"<td>{r['cv_precision']:.2f}%</td>"
+            f"<td>{r['cv_f1']:.2f}%</td>"
+            f"<td style='color:{t['safe'] if is_best else t['text']};font-weight:800;'>{r['cv_composite']:.2f}</td>"
             f"</tr>"
         )
     st.markdown(
         "<table class='clean-table'><thead><tr>"
-        "<th>Model</th><th>CV ROC-AUC (5-Fold)</th><th>Test ROC-AUC</th><th>Accuracy</th>"
-        "<th>Recall (Resign)</th><th>Precision</th><th>F1-Score</th><th>Composite HR Score</th>"
+        "<th>Model</th><th>CV ROC-AUC</th><th>CV Accuracy</th>"
+        "<th>CV Recall (Resign)</th><th>CV Precision</th><th>CV F1-Score</th><th>CV Composite Score</th>"
         f"</tr></thead><tbody>{cmp_rows_html}</tbody></table>",
         unsafe_allow_html=True,
     )
     st.markdown("<br>", unsafe_allow_html=True)
 
-    # Grouped Bar Chart Comparing 4 Models
+    # Grouped Bar Chart Comparing 4 Models (5-Fold CV)
     fig_cmp = go.Figure()
     for col, label, color in [
-        ("cv_roc_auc", "CV ROC-AUC (5-Fold)", t["accent"]),
-        ("test_roc_auc", "Test ROC-AUC", t["safe"]),
-        ("recall", "Recall (Resign)", t["warn"]),
-        ("f1_score", "F1-Score (Resign)", t["purple"]),
+        ("cv_roc_auc", "CV ROC-AUC", t["accent"]),
+        ("cv_accuracy", "CV Accuracy", t["safe"]),
+        ("cv_recall", "CV Recall (Resign)", t["warn"]),
+        ("cv_f1", "CV F1-Score (Resign)", t["purple"]),
     ]:
         fig_cmp.add_trace(
             go.Bar(
@@ -1159,22 +1169,22 @@ with tab3:
     style_fig(
         fig_cmp,
         t,
-        title="Perbandingan Performa 4 Algoritma Klasifikasi (Threshold 40%)",
-        subtitle=f"Model terpilih: {selected_model_name} dengan Composite HR Score tertinggi ({best_metrics['composite_score']:.2f})",
+        title="Perbandingan 4 Algoritma pada 5-Fold CV (X_train, Threshold 40%)",
+        subtitle=f"Model terpilih: {selected_model_name} dengan CV Composite Score tertinggi ({best_cv['cv_composite']:.2f})",
         height=410,
     )
     fig_cmp.update_layout(barmode="group", bargap=0.24, bargroupgap=0.06)
-    fig_cmp.update_yaxes(title_text="Skor (%)", ticksuffix="%", range=[0, 102])
+    fig_cmp.update_yaxes(title_text="Skor CV (%)", ticksuffix="%", range=[0, 102])
     st.plotly_chart(fig_cmp, use_container_width=True)
 
     st.markdown(
         f"""
         <div class="insight-card">
-        <b>Alasan Pemilihan Model ({html.escape(selected_model_name)}):</b>
+        <b>Alasan Pemilihan Model ({html.escape(selected_model_name)}) &amp; Jaminan Anti-Leakage:</b>
         <ul>
             <li><b>Kriteria Seleksi:</b> {html.escape(model_meta['selection_criterion'])}.</li>
-            <li><b>Mengapa Tidak Hanya Accuracy?</b> Pada data tidak seimbang (16,1% resign), <i>Gradient Boosting</i> mencatat Accuracy tertinggi (84,69%), namun Recall Resign-nya hanya <b>29,79%</b> — artinya ~70% karyawan yang akan resign tidak terdeteksi.</li>
-            <li><b>Keseimbangan Terbaik:</b> <b>{html.escape(selected_model_name)}</b> unggul pada <b>Composite HR Score ({best_metrics['composite_score']:.2f})</b> dengan <b>CV ROC-AUC {best_metrics['cv_roc_auc']:.2f}%</b>, <b>F1-Score tertinggi ({best_metrics['f1_score']:.2f}%)</b>, dan <b>Recall {best_metrics['recall']:.2f}%</b>.</li>
+            <li><b>Mengapa Tidak Hanya Accuracy?</b> Pada data tidak seimbang (16,1% resign), <i>Gradient Boosting</i> mencatat CV Accuracy tertinggi (86,73%), namun CV Recall Resign-nya hanya <b>38,42%</b> — lebih dari 60% karyawan yang akan resign tidak terdeteksi.</li>
+            <li><b>Keseimbangan Terbaik:</b> <b>{html.escape(selected_model_name)}</b> unggul pada <b>CV Composite Score ({best_cv['cv_composite']:.2f})</b> dengan <b>CV ROC-AUC {best_cv['cv_roc_auc']:.2f}%</b>, <b>CV F1-Score tertinggi ({best_cv['cv_f1']:.2f}%)</b>, dan <b>CV Recall {best_cv['cv_recall']:.2f}%</b>.</li>
         </ul>
         </div>
         """,
@@ -1182,13 +1192,14 @@ with tab3:
     )
 
     st.divider()
-    st.subheader(f"2. Evaluasi & Feature Importance Model Terpilih ({selected_model_name})")
+    st.subheader(f"2. Evaluasi Final Hold-Out Test Set & Feature Importance ({selected_model_name})")
+    st.caption("Skor di bawah ini dievaluasi sekali pada 20% data uji (X_test) yang tidak pernah disentuh saat seleksi model.")
 
     e1, e2, e3, e4 = st.columns(4)
-    e1.metric("Test ROC-AUC", f"{best_metrics['test_roc_auc']:.2f}%")
-    e2.metric("CV ROC-AUC (5-Fold)", f"{best_metrics['cv_roc_auc']:.2f}%")
-    e3.metric("Recall (Deteksi Resign)", f"{best_metrics['recall']:.2f}%")
-    e4.metric("F1-Score (Resign)", f"{best_metrics['f1_score']:.2f}%")
+    e1.metric("Hold-Out ROC-AUC", f"{holdout_metrics['roc_auc']:.2f}%")
+    e2.metric("Hold-Out Accuracy", f"{holdout_metrics['accuracy']:.2f}%")
+    e3.metric("Hold-Out Recall (Resign)", f"{holdout_metrics['recall']:.2f}%")
+    e4.metric("Hold-Out F1-Score", f"{holdout_metrics['f1_score']:.2f}%")
 
     st.markdown("<br>", unsafe_allow_html=True)
 
@@ -1230,35 +1241,34 @@ with tab3:
     fig_fi.update_yaxes(showgrid=False)
     st.plotly_chart(fig_fi, use_container_width=True)
 
-    with st.expander("Lihat Kode: Benchmark 4 Model & Seleksi Model Terbaik", icon=":material/terminal:"):
+    with st.expander("Lihat Kode: Benchmark 4 Model via 5-Fold CV (Bebas Test Leakage)", icon=":material/terminal:"):
         st.code(
             '''import json, joblib
-from sklearn.model_selection import train_test_split, StratifiedKFold, cross_val_score
+from sklearn.model_selection import train_test_split, StratifiedKFold, cross_val_predict
 from sklearn.compose import ColumnTransformer
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.pipeline import Pipeline
 from sklearn.linear_model import LogisticRegression
 from sklearn.ensemble import RandomForestClassifier, GradientBoostingClassifier, ExtraTreesClassifier
-from sklearn.metrics import roc_auc_score, f1_score, recall_score
+from sklearn.metrics import roc_auc_score, f1_score
 
-candidates = {
-    "Logistic Regression": LogisticRegression(class_weight="balanced", max_iter=1000, random_state=42),
-    "Random Forest": RandomForestClassifier(n_estimators=180, max_depth=10, min_samples_leaf=4, class_weight="balanced", random_state=42),
-    "Gradient Boosting": GradientBoostingClassifier(n_estimators=140, max_depth=3, learning_rate=0.05, random_state=42),
-    "Extra Trees": ExtraTreesClassifier(n_estimators=180, max_depth=12, min_samples_leaf=4, class_weight="balanced", random_state=42),
-}
+# 1. Split 80/20 — X_test TIDAK disentuh saat pemilihan model
+X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42, stratify=y)
+cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
 
-# Evaluasi semua model dengan 5-Fold Stratified CV & Test Set lalu pilih Composite HR Score tertinggi
+# 2. Seleksi model murni via 5-Fold CV pada X_train
 best_name, best_score, best_pipe = None, -1, None
-for name, clf in candidates.items():
-    pipe = Pipeline([("preprocessor", make_preprocessor(scale_num=(name == "Logistic Regression"))), ("classifier", clf)])
-    cv_auc = cross_val_score(pipe, X_train, y_train, cv=5, scoring="roc_auc").mean() * 100
-    pipe.fit(X_train, y_train)
-    y_prob = pipe.predict_proba(X_test)[:, 1]
-    score = 0.5 * (roc_auc_score(y_test, y_prob) * 100) + 0.5 * (f1_score(y_test, y_prob >= 0.40) * 100)
+for name, pipe in candidates.items():
+    oof_prob = cross_val_predict(pipe, X_train, y_train, cv=cv, method="predict_proba")[:, 1]
+    cv_auc = roc_auc_score(y_train, oof_prob) * 100
+    cv_f1 = f1_score(y_train, oof_prob >= 0.40) * 100
+    score = 0.5 * cv_auc + 0.5 * cv_f1
     if score > best_score:
         best_name, best_score, best_pipe = name, score, pipe
 
+# 3. Latih model terpilih pada X_train & evaluasi SEKALI pada hold-out X_test
+best_pipe.fit(X_train, y_train)
+test_prob = best_pipe.predict_proba(X_test)[:, 1]
 joblib.dump(best_pipe, "models/attrition_model.joblib", compress=3)''',
             language="python",
         )
