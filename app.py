@@ -541,24 +541,132 @@ def inject_css(t: dict):
         .clean-table tr:last-child td {{
             border-bottom: none;
         }}
+        
+        /* === UNIVERSAL HIGH-CONTRAST BUTTON & DARK/LIGHT FIX === */
+        /* Inline code */
+        p code, li code, td code, .insight-card code {{
+            background-color: {t["surface_alt"]} !important;
+            color: {t["accent"]} !important;
+            border: 1px solid {t["border"]} !important;
+            padding: 1px 6px !important;
+            border-radius: 5px !important;
+        }}
+
+        /* Primary buttons (white text on accent blue in both Light & Dark Mode) */
+        [data-testid="stBaseLinkButton-primary"],
+        [data-testid="stLinkButton"] a[data-testid*="primary"],
+        [data-testid="stLinkButton"] a[kind="primary"],
+        [data-testid="stBaseButton-primary"],
+        button[kind="primary"] {{
+            background-color: {t["accent"]} !important;
+            border: 1px solid {t["accent"]} !important;
+            color: #FFFFFF !important;
+        }}
+        [data-testid="stBaseLinkButton-primary"] *,
+        [data-testid="stLinkButton"] a[data-testid*="primary"] *,
+        [data-testid="stLinkButton"] a[kind="primary"] *,
+        [data-testid="stBaseButton-primary"] *,
+        button[kind="primary"] * {{
+            color: #FFFFFF !important;
+        }}
+
+        /* Secondary buttons (link, download, regular buttons — never white-on-white in Dark Mode) */
+        [data-testid="stBaseLinkButton-secondary"],
+        [data-testid="stLinkButton"] a[data-testid*="secondary"],
+        [data-testid="stLinkButton"] a:not([data-testid*="primary"]):not([kind="primary"]),
+        [data-testid="stBaseButton-secondary"],
+        [data-testid="stDownloadButton"] button,
+        button[kind="secondary"] {{
+            background-color: {t["surface_alt"]} !important;
+            border: 1px solid {t["border"]} !important;
+            color: {t["text"]} !important;
+        }}
+        [data-testid="stBaseLinkButton-secondary"] *,
+        [data-testid="stLinkButton"] a[data-testid*="secondary"] *,
+        [data-testid="stLinkButton"] a:not([data-testid*="primary"]):not([kind="primary"]) *,
+        [data-testid="stBaseButton-secondary"] *,
+        [data-testid="stDownloadButton"] button *,
+        button[kind="secondary"] * {{
+            color: {t["text"]} !important;
+        }}
+        [data-testid="stBaseLinkButton-secondary"]:hover,
+        [data-testid="stLinkButton"] a[data-testid*="secondary"]:hover,
+        [data-testid="stLinkButton"] a:not([data-testid*="primary"]):not([kind="primary"]):hover,
+        [data-testid="stBaseButton-secondary"]:hover,
+        [data-testid="stDownloadButton"] button:hover,
+        button[kind="secondary"]:hover {{
+            background-color: {t["accent_bg"]} !important;
+            border-color: {t["accent"]} !important;
+        }}
+
+        /* Metric delta pills */
+        [data-testid="stMetricDelta"] {{
+            background-color: {t["surface_alt"]} !important;
+            color: {t["muted"]} !important;
+            border-radius: 999px !important;
+            padding: 2px 8px !important;
+        }}
+        [data-testid="stMetricDelta"] * {{
+            color: {t["muted"]} !important;
+        }}
+
+        /* Selectbox, inputs, popovers, sliders */
+        [data-baseweb="select"] > div,
+        [data-baseweb="input"] > div,
+        [data-baseweb="base-input"] {{
+            background-color: {t["surface"]} !important;
+            border-color: {t["border"]} !important;
+            color: {t["text"]} !important;
+        }}
+        [data-baseweb="select"] *,
+        [data-baseweb="input"] input {{
+            color: {t["text"]} !important;
+            -webkit-text-fill-color: {t["text"]} !important;
+        }}
+        [data-baseweb="popover"] [data-baseweb="menu"],
+        [data-baseweb="popover"] ul {{
+            background-color: {t["surface"]} !important;
+            border: 1px solid {t["border"]} !important;
+        }}
+        [data-baseweb="popover"] li {{
+            background-color: {t["surface"]} !important;
+            color: {t["text"]} !important;
+        }}
+        [data-baseweb="popover"] li:hover {{
+            background-color: {t["accent_bg"]} !important;
+        }}
+        [data-testid="stSliderTickBarMin"],
+        [data-testid="stSliderTickBarMax"],
+        [data-testid="stThumbValue"] {{
+            color: {t["text"]} !important;
+        }}
+
         </style>
         """,
         unsafe_allow_html=True,
     )
 
 
-def style_fig(fig: go.Figure, t: dict, title: str, subtitle: str = "", height: int = 420) -> go.Figure:
+def style_fig(fig: go.Figure, t: dict, title: str, subtitle: str = "", height: int = 440, show_legend: bool = True) -> go.Figure:
     full_title = f"<b>{title}</b>"
     if subtitle:
         full_title += f"<br><span style='font-size:12px;color:{t['muted']}'>{subtitle}</span>"
     fig.update_layout(
         template=t["plotly_template"],
-        title=dict(text=full_title, x=0.0, xanchor="left", font=dict(size=16, color=t["text"], family=FONT_STACK)),
+        title=dict(
+            text=full_title,
+            x=0.0,
+            xanchor="left",
+            y=0.96,
+            yanchor="top",
+            font=dict(size=15, color=t["text"], family=FONT_STACK),
+        ),
         font=dict(family=FONT_STACK, size=12, color=t["text"]),
         paper_bgcolor=t["surface"],
         plot_bgcolor=t["surface"],
         height=height,
-        margin=dict(l=24, r=28, t=78, b=40),
+        margin=dict(l=24, r=32, t=108 if show_legend else 96, b=42),
+        showlegend=show_legend,
         hoverlabel=dict(
             bgcolor=t["hover_bg"],
             font_size=12,
@@ -569,10 +677,11 @@ def style_fig(fig: go.Figure, t: dict, title: str, subtitle: str = "", height: i
         legend=dict(
             orientation="h",
             yanchor="bottom",
-            y=1.01,
-            xanchor="right",
-            x=1.0,
+            y=1.02,
+            xanchor="left",
+            x=0.0,
             title=None,
+            bgcolor="rgba(0,0,0,0)",
             font=dict(size=12, color=t["text"]),
         ),
     )
@@ -933,6 +1042,7 @@ with tab2:
                     marker=dict(color=role_colors, line=dict(width=0)),
                     text=role_df["AttritionRate"].apply(lambda v: f"{v:.1f}%"),
                     textposition="outside",
+                    cliponaxis=False,
                     textfont=dict(size=11, color=t["text"], family=FONT_STACK),
                     customdata=np.stack([role_df["Resign"], role_df["Karyawan"], role_df["AvgIncome"]], axis=-1),
                     hovertemplate=(
@@ -948,7 +1058,7 @@ with tab2:
                 line_color=t["muted"],
                 line_width=1.5,
                 annotation_text=f"Rata-rata ({attr_rate:.1f}%)",
-                annotation_position="top right",
+                annotation_position="bottom right",
                 annotation_font=dict(size=11, color=t["text"], family=FONT_STACK),
                 annotation_bgcolor=t["surface"],
                 annotation_bordercolor=t["border_strong"],
@@ -958,12 +1068,13 @@ with tab2:
                 t,
                 title="Attrition Rate per Jabatan (Job Role)",
                 subtitle="Merah = risiko tinggi (>=20%) | Biru = di bawah ambang 20%",
-                height=440,
+                height=460,
+                show_legend=False,
             )
-            max_r = max(48, float(role_df["AttritionRate"].max()) + 10)
+            max_r = max(52, float(role_df["AttritionRate"].max()) * 1.24)
             fig_role.update_xaxes(showgrid=True, gridcolor=t["grid"], ticksuffix="%", range=[0, max_r])
             fig_role.update_yaxes(showgrid=False)
-            fig_role.update_layout(margin=dict(l=24, r=48, t=78, b=36))
+            fig_role.update_layout(margin=dict(l=24, r=52, t=98, b=36))
             st.plotly_chart(fig_role, use_container_width=True)
 
         with col_right:
@@ -986,6 +1097,7 @@ with tab2:
                             marker_color=color,
                             text=sub["AttritionRate"].apply(lambda v: f"{v:.1f}%"),
                             textposition="outside",
+                            cliponaxis=False,
                             textfont=dict(size=11, color=t["text"], family=FONT_STACK),
                             customdata=sub["Karyawan"],
                             hovertemplate="<b>%{x}</b> (" + label + ")<br>Attrition: %{y:.1f}%<br>Karyawan: %{customdata:,}<extra></extra>",
@@ -996,10 +1108,11 @@ with tab2:
                 t,
                 title="Dampak Lembur terhadap Attrition per Departemen",
                 subtitle="Lembur meningkatkan risiko resign hingga ~3x lipat di semua departemen",
-                height=440,
+                height=460,
+                show_legend=True,
             )
             fig_ot.update_layout(barmode="group", bargap=0.28, bargroupgap=0.08)
-            fig_ot.update_yaxes(ticksuffix="%", range=[0, max(50, float(ot_dept["AttritionRate"].max()) + 12)])
+            fig_ot.update_yaxes(ticksuffix="%", range=[0, max(54, float(ot_dept["AttritionRate"].max()) * 1.24)])
             st.plotly_chart(fig_ot, use_container_width=True)
 
         # --- Row 2: Monthly Income Distribution & Tenure Risk Curve ---
@@ -1025,7 +1138,8 @@ with tab2:
                 t,
                 title="Distribusi Gaji Bulanan: Bertahan vs Resign",
                 subtitle="Karyawan yang resign terkonsentrasi pada rentang gaji lebih rendah",
-                height=410,
+                height=430,
+                show_legend=False,
             )
             fig_inc.update_yaxes(title_text="Monthly Income ($)", tickprefix="$", separatethousands=True)
             st.plotly_chart(fig_inc, use_container_width=True)
@@ -1058,35 +1172,46 @@ with tab2:
                     ),
                     text=ten_df["AttritionRate"].apply(lambda v: f"{v:.1f}%"),
                     textposition="top center",
+                    cliponaxis=False,
                     textfont=dict(size=11, color=t["text"], family=FONT_STACK),
                     customdata=ten_df["Karyawan"],
                     hovertemplate="<b>Masa Kerja %{x}</b><br>Attrition Rate: %{y:.1f}%<br>Karyawan: %{customdata:,}<extra></extra>",
                 )
             )
+            y_ten_max = max(54, float(ten_df["AttritionRate"].max()) * 1.32)
             if "0-1 thn" in ten_df["TenureGroup"].values:
                 fig_ten.add_vrect(
                     x0=-0.4,
                     x1=0.4,
                     fillcolor=t["risk_bg"],
                     line_width=0,
-                    annotation_text="Zona Kritis Onboarding",
-                    annotation_position="top right",
-                    annotation_font=dict(size=11, color=t["risk"], family=FONT_STACK),
-                    annotation_bgcolor=t["surface"],
-                    annotation_bordercolor=t["risk"],
+                )
+                fig_ten.add_annotation(
+                    x=0.45,
+                    y=y_ten_max * 0.90,
+                    xanchor="left",
+                    yanchor="middle",
+                    text="<b>Zona Kritis Onboarding</b>",
+                    showarrow=False,
+                    font=dict(size=11, color=t["risk"], family=FONT_STACK),
+                    bgcolor=t["surface"],
+                    bordercolor=t["risk"],
+                    borderwidth=1,
+                    borderpad=4,
                 )
             style_fig(
                 fig_ten,
                 t,
                 title="Risiko Attrition Berdasarkan Masa Kerja",
                 subtitle="Risiko resign memuncak pada tahun pertama lalu menurun stabil",
-                height=410,
+                height=430,
+                show_legend=False,
             )
             fig_ten.update_xaxes(title_text="Masa Kerja di Perusahaan")
             fig_ten.update_yaxes(
                 title_text="Attrition Rate (%)",
                 ticksuffix="%",
-                range=[0, max(48, float(ten_df["AttritionRate"].max()) + 12)],
+                range=[0, y_ten_max],
             )
             st.plotly_chart(fig_ten, use_container_width=True)
 
