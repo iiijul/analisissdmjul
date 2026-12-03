@@ -31,7 +31,8 @@ a consistent, beginner-replicable, publication-grade Streamlit application.
   Plotly EDA charts.
 
 ## 3. Predictive Modeling & Safe Deployment
-- Always benchmark **multiple candidate models** (e.g., 3–4 diverse algorithms such as Logistic Regression / Linear baseline, Random Forest, Gradient Boosting, Extra Trees) on the same split with cross-validation, then select the best model objectively using a domain-relevant criterion (e.g., Composite HR Score balancing ROC-AUC and F1-Score, or R²/MAE for regression). Save benchmark results to `models/model_comparison.json`.
+- **Mandatory Anti-Leakage Audit:** Before finalizing features, verify that target/derived columns are excluded from `FEATURES`, check for duplicate IDs/rows and zero train-test overlap, screen single-feature predictive power (e.g., single-feature ROC-AUC > 0.85 or suspiciously high correlation) for post-event/proxy leaks, and wrap all preprocessing (`OneHotEncoder`, `StandardScaler`, imputers) strictly inside `sklearn.pipeline.Pipeline`.
+- **Leak-Free Multi-Model Selection:** Always benchmark **multiple candidate models** (e.g., 3–4 diverse algorithms such as Logistic Regression / Linear baseline, Random Forest, Gradient Boosting, Extra Trees) strictly via **K-Fold Cross-Validation (`cross_val_predict` / `cross_val_score`) on `X_train` only** — never touch `X_test` during model selection or threshold tuning. Select the winner objectively using a domain-relevant CV criterion (e.g., CV Composite Score balancing CV ROC-AUC and CV F1-Score), then fit the winner on `X_train` and evaluate **once** on the untouched hold-out `X_test`. Save both CV comparison (`comparison`) and final unbiased hold-out scores (`holdout_metrics`) to `models/model_comparison.json`.
 - Check for target scale/outlier distortion (e.g., model ratios/margins like
   `Profit / Sales` and reconstruct `Sales * predicted_margin` when appropriate).
 - Evaluate with domain-relevant metrics (R², MAE, RMSE, directional accuracy, or ROC-AUC, Recall, Precision, F1-Score)
@@ -48,7 +49,7 @@ Structure `app.py` into 4 progressive, beginner-friendly tabs:
    clean HTML summary tables, and collapsible `st.expander` with EDA code.
 2. **Dashboard Analitik:** Sidebar filters, 4 KPI cards, 4 upgraded Plotly
    charts, and collapsible visualization code.
-3. **Modeling & Simulator:** Multi-model comparison table (highlighting the selected model with a badge) + grouped bar comparison chart + selection rationale card, followed by selected model evaluation metrics, Feature
+3. **Modeling & Simulator:** (1) Leak-free **K-Fold CV Model Comparison** table (on `X_train`, highlighting the selected model with a badge) + grouped bar comparison chart + selection rationale card; (2) **Unbiased Hold-Out Test Evaluation** KPI cards (evaluated once on `X_test`) + Feature
    Importance chart, collapsible training/benchmark code, interactive prediction simulator,
    an aligned KPI-style status card (matching `st.metric` height, padding,
    border-radius, muted top label, bold status + inline SVG icon, and short hint),
