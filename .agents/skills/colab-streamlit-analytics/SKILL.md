@@ -31,11 +31,12 @@ a consistent, beginner-replicable, publication-grade Streamlit application.
   Plotly EDA charts.
 
 ## 3. Predictive Modeling & Safe Deployment
+- Always benchmark **multiple candidate models** (e.g., 3–4 diverse algorithms such as Logistic Regression / Linear baseline, Random Forest, Gradient Boosting, Extra Trees) on the same split with cross-validation, then select the best model objectively using a domain-relevant criterion (e.g., Composite HR Score balancing ROC-AUC and F1-Score, or R²/MAE for regression). Save benchmark results to `models/model_comparison.json`.
 - Check for target scale/outlier distortion (e.g., model ratios/margins like
   `Profit / Sales` and reconstruct `Sales * predicted_margin` when appropriate).
-- Evaluate with domain-relevant metrics (R², MAE, RMSE, directional accuracy)
-  and visualize Feature Importance.
-- Save models with `joblib.dump(model, "models/<name>.joblib", compress=3)` and
+- Evaluate with domain-relevant metrics (R², MAE, RMSE, directional accuracy, or ROC-AUC, Recall, Precision, F1-Score)
+  and visualize both the **Model Comparison chart** and **Feature Importance** of the selected model.
+- Save the selected model with `joblib.dump(model, "models/<name>.joblib", compress=3)` and
   bound tree depth/estimators so files stay well under GitHub's 100 MB limit.
 - In `app.py`, wrap `joblib.load(...)` inside `@st.cache_resource` with an
   automatic lightweight retrain fallback in case Streamlit Cloud has a different
@@ -47,11 +48,11 @@ Structure `app.py` into 4 progressive, beginner-friendly tabs:
    clean HTML summary tables, and collapsible `st.expander` with EDA code.
 2. **Dashboard Analitik:** Sidebar filters, 4 KPI cards, 4 upgraded Plotly
    charts, and collapsible visualization code.
-3. **Modeling & Simulator:** Modeling strategy, evaluation metrics, Feature
-   Importance chart, collapsible training code, interactive prediction simulator,
+3. **Modeling & Simulator:** Multi-model comparison table (highlighting the selected model with a badge) + grouped bar comparison chart + selection rationale card, followed by selected model evaluation metrics, Feature
+   Importance chart, collapsible training/benchmark code, interactive prediction simulator,
    an aligned KPI-style status card (matching `st.metric` height, padding,
    border-radius, muted top label, bold status + inline SVG icon, and short hint),
-   and sensitivity curve with break-even reference line.
+   and sensitivity curve with reference threshold line.
 4. **Data & Cara Replikasi:** Filtered data preview, CSV download button,
    a responsive **Tech Stack & Architecture** card grid, step-by-step beginner
    replication guide (with secure `http.extraheader` push snippet), and
@@ -62,9 +63,9 @@ Structure `app.py` into 4 progressive, beginner-friendly tabs:
 - **Base Config (Mandatory):** Always create `.streamlit/config.toml` with
   `base = "light"` so Light Mode text never turns invisible when the user's
   browser/OS uses Dark Mode.
-- **Dark / Light Mode Toggle:** Place a toggle in the sidebar that dynamically
+- **Dark / Light Mode Toggle & WCAG High-Contrast Rules:** Place a toggle in the sidebar that dynamically
   switches `:root` CSS variables, surfaces, borders, text, dropdowns/popovers,
-  sliders, code blocks, custom HTML tables, AND all Plotly chart templates.
+  sliders (`stSliderTickBarMin`/`Max`, `stThumbValue`), expander hover states, `stMetricDelta`, code copy buttons, custom HTML tables, AND all Plotly chart templates. Never apply a blanket `svg { fill: ... }` override (which breaks stroke icons); use high-contrast muted tokens (`#334155` in Light Mode, `#CBD5E1` in Dark Mode), primary `t["text"]` for Plotly bar/point value labels, and solid `annotation_bgcolor` on reference-line annotations.
 - **Typography:** Load Google Font `Plus Jakarta Sans` with fallback
   `'Helvetica Neue', Helvetica, Arial, sans-serif` across UI and Plotly charts
   (keep monospace for code blocks).

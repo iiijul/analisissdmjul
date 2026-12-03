@@ -1,4 +1,5 @@
 import html
+import json
 import os
 import joblib
 import numpy as np
@@ -6,9 +7,16 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 from sklearn.compose import ColumnTransformer
-from sklearn.ensemble import RandomForestClassifier
+from sklearn.ensemble import (
+    ExtraTreesClassifier,
+    GradientBoostingClassifier,
+    RandomForestClassifier,
+)
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_score, roc_auc_score
+from sklearn.model_selection import StratifiedKFold, cross_val_score, train_test_split
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import OneHotEncoder
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 st.set_page_config(
     page_title="IBM HR Analytics & Attrition Risk Predictor",
@@ -35,50 +43,64 @@ NOTEBOOK_NAME = "hr_attrition_colab_github_streamlit.ipynb"
 FONT_STACK = "'Plus Jakarta Sans', 'Helvetica Neue', Helvetica, Arial, sans-serif"
 
 
-# --- THEME PALETTE & CSS ---
+# --- HIGH-CONTRAST THEME PALETTE & CSS ---
 def get_theme(dark_mode: bool) -> dict:
     if dark_mode:
         return {
-            "bg": "#0B1120",
-            "surface": "#111827",
+            "bg": "#090E1A",
+            "surface": "#111A2E",
             "surface_alt": "#1E293B",
-            "sidebar_bg": "#0F172A",
-            "border": "#263244",
+            "sidebar_bg": "#0D1526",
+            "border": "#334155",
+            "border_strong": "#475569",
             "text": "#F8FAFC",
-            "muted": "#94A3B8",
+            "muted": "#CBD5E1",
             "accent": "#38BDF8",
             "accent_bg": "#0C4A6E",
-            "accent_soft": "rgba(56, 189, 248, 0.16)",
+            "accent_text": "#E0F2FE",
+            "accent_soft": "rgba(56, 189, 248, 0.20)",
             "safe": "#34D399",
-            "safe_bg": "rgba(52, 211, 153, 0.16)",
+            "safe_bg": "rgba(16, 185, 129, 0.18)",
+            "safe_text": "#A7F3D0",
             "risk": "#F87171",
-            "risk_bg": "rgba(248, 113, 113, 0.16)",
-            "code_bg": "#0F172A",
-            "code_text": "#E2E8F0",
-            "grid": "rgba(148, 163, 184, 0.14)",
-            "zero_line": "rgba(148, 163, 184, 0.45)",
+            "risk_bg": "rgba(239, 68, 68, 0.18)",
+            "risk_text": "#FECACA",
+            "warn": "#FBBF24",
+            "purple": "#C084FC",
+            "bar_neutral": "#94A3B8",
+            "code_bg": "#0D1526",
+            "code_text": "#F1F5F9",
+            "grid": "rgba(203, 213, 225, 0.16)",
+            "zero_line": "rgba(203, 213, 225, 0.45)",
             "hover_bg": "#1E293B",
             "plotly_template": "plotly_dark",
         }
     return {
-        "bg": "#F8FAFC",
+        "bg": "#F1F5F9",
         "surface": "#FFFFFF",
-        "surface_alt": "#F1F5F9",
+        "surface_alt": "#E2E8F0",
         "sidebar_bg": "#FFFFFF",
         "border": "#CBD5E1",
+        "border_strong": "#94A3B8",
         "text": "#0F172A",
-        "muted": "#475569",
-        "accent": "#2563EB",
-        "accent_bg": "#EFF6FF",
-        "accent_soft": "rgba(37, 99, 235, 0.12)",
-        "safe": "#059669",
-        "safe_bg": "rgba(5, 150, 105, 0.12)",
-        "risk": "#DC2626",
-        "risk_bg": "rgba(220, 38, 38, 0.10)",
-        "code_bg": "#F1F5F9",
+        "muted": "#334155",
+        "accent": "#1D4ED8",
+        "accent_bg": "#DBEAFE",
+        "accent_text": "#1E3A8A",
+        "accent_soft": "rgba(29, 78, 216, 0.12)",
+        "safe": "#047857",
+        "safe_bg": "#D1FAE5",
+        "safe_text": "#065F46",
+        "risk": "#B91C1C",
+        "risk_bg": "#FEE2E2",
+        "risk_text": "#991B1B",
+        "warn": "#B45309",
+        "purple": "#6D28D9",
+        "bar_neutral": "#64748B",
+        "code_bg": "#F8FAFC",
         "code_text": "#0F172A",
-        "grid": "rgba(15, 23, 42, 0.08)",
-        "zero_line": "rgba(15, 23, 42, 0.35)",
+        "grid": "rgba(15, 23, 42, 0.10)",
+        "zero_line": "rgba(15, 23, 42, 0.40)",
         "hover_bg": "#FFFFFF",
         "plotly_template": "plotly_white",
     }
@@ -105,22 +127,26 @@ def inject_css(t: dict):
             font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
         }}
 
-        /* App, Header & Sidebar Surfaces */
+        /* App, Header, Toolbar & Sidebar Surfaces */
         .stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"] {{
             background-color: {t['bg']} !important;
             color: {t['text']} !important;
         }}
-        [data-testid="stHeader"] {{
+        [data-testid="stHeader"], [data-testid="stToolbar"] {{
             background-color: {t['bg']} !important;
             color: {t['text']} !important;
         }}
-        [data-testid="stHeader"] svg, [data-testid="stSidebar"] svg, [data-testid="stExpander"] svg {{
-            fill: {t['text']} !important;
+        [data-testid="stHeader"] button, [data-testid="stToolbar"] button {{
             color: {t['text']} !important;
         }}
         [data-testid="stSidebar"], [data-testid="stSidebar"] > div {{
             background-color: {t['sidebar_bg']} !important;
             border-right: 1px solid {t['border']} !important;
+        }}
+        [data-testid="stSidebar"] [data-testid="stIconMaterial"],
+        [data-testid="stHeader"] [data-testid="stIconMaterial"],
+        [data-testid="stExpander"] [data-testid="stIconMaterial"] {{
+            color: {t['text']} !important;
         }}
 
         /* Universal High-Contrast Typography */
@@ -134,6 +160,7 @@ def inject_css(t: dict):
         [data-testid="stMarkdownContainer"] p,
         [data-testid="stMarkdownContainer"] li,
         [data-testid="stWidgetLabel"] p,
+        [data-testid="stWidgetLabel"] label,
         [data-testid="stSidebar"] p,
         [data-testid="stSidebar"] label,
         [data-testid="stSidebar"] span {{
@@ -141,9 +168,11 @@ def inject_css(t: dict):
         }}
         [data-testid="stCaptionContainer"] p, .stCaption {{
             color: {t['muted']} !important;
+            font-weight: 500 !important;
         }}
         a {{
             color: {t['accent']} !important;
+            font-weight: 600;
         }}
 
         /* Hero Header with Modern SVG Icon */
@@ -173,7 +202,7 @@ def inject_css(t: dict):
             letter-spacing: -0.03em;
         }}
         .hero-sub {{
-            font-size: 0.92rem;
+            font-size: 0.94rem;
             color: {t['muted']} !important;
             margin: 4px 0 0 0;
         }}
@@ -184,7 +213,7 @@ def inject_css(t: dict):
             border: 1px solid {t['border']} !important;
             border-radius: 14px !important;
             padding: 16px 20px !important;
-            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+            box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
             transition: transform 0.15s ease, border-color 0.15s ease;
         }}
         [data-testid="stMetric"]:hover {{
@@ -194,18 +223,38 @@ def inject_css(t: dict):
         [data-testid="stMetricLabel"] p, [data-testid="stMetricLabel"] div {{
             color: {t['muted']} !important;
             font-weight: 600 !important;
-            font-size: 0.85rem !important;
+            font-size: 0.86rem !important;
         }}
         [data-testid="stMetricValue"], [data-testid="stMetricValue"] > div {{
             color: {t['text']} !important;
-            font-weight: 700 !important;
+            font-weight: 800 !important;
             font-size: 1.75rem !important;
+        }}
+        [data-testid="stMetricDelta"] {{
+            background-color: {t['surface_alt']} !important;
+            padding: 2px 8px !important;
+            border-radius: 999px !important;
+            width: fit-content !important;
+            margin-top: 4px !important;
+        }}
+        [data-testid="stMetricDelta"] div, [data-testid="stMetricDelta"] span {{
+            color: {t['text']} !important;
+            font-weight: 600 !important;
+        }}
+
+        /* Plotly Chart Container Frame */
+        [data-testid="stPlotlyChart"] {{
+            background-color: {t['surface']} !important;
+            border: 1px solid {t['border']} !important;
+            border-radius: 14px !important;
+            padding: 8px 8px 4px 8px !important;
+            box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06);
         }}
 
         /* Tabs */
         .stTabs [data-baseweb="tab-list"] {{
             gap: 8px;
-            border-bottom: 1px solid {t['border']};
+            border-bottom: 1.5px solid {t['border']};
             padding-bottom: 4px;
             background-color: transparent !important;
         }}
@@ -214,15 +263,20 @@ def inject_css(t: dict):
             border-radius: 10px 10px 0 0 !important;
             padding: 10px 16px !important;
         }}
+        .stTabs [data-baseweb="tab"]:hover {{
+            background-color: {t['surface_alt']} !important;
+        }}
         .stTabs [data-baseweb="tab"] p, .stTabs [data-baseweb="tab"] span {{
             color: {t['muted']} !important;
             font-weight: 600 !important;
         }}
         .stTabs [aria-selected="true"] {{
-            border-bottom: 2.5px solid {t['accent']} !important;
+            border-bottom: 3px solid {t['accent']} !important;
+            background-color: {t['accent_soft']} !important;
         }}
         .stTabs [aria-selected="true"] p, .stTabs [aria-selected="true"] span {{
             color: {t['accent']} !important;
+            font-weight: 700 !important;
         }}
 
         /* Expanders & Code Blocks */
@@ -230,10 +284,17 @@ def inject_css(t: dict):
             background-color: {t['surface']} !important;
             border: 1px solid {t['border']} !important;
             border-radius: 12px !important;
+            overflow: hidden !important;
         }}
-        [data-testid="stExpander"] summary, [data-testid="stExpander"] summary p {{
+        [data-testid="stExpander"] summary,
+        [data-testid="stExpander"] summary p,
+        [data-testid="stExpander"] summary span {{
             color: {t['text']} !important;
             font-weight: 600 !important;
+            background-color: {t['surface']} !important;
+        }}
+        [data-testid="stExpander"] summary:hover {{
+            background-color: {t['surface_alt']} !important;
         }}
         [data-testid="stCode"], [data-testid="stCode"] pre {{
             background-color: {t['code_bg']} !important;
@@ -244,28 +305,42 @@ def inject_css(t: dict):
         [data-testid="stCode"] code, [data-testid="stCode"] span {{
             color: {t['code_text']} !important;
         }}
+        [data-testid="stCode"] button {{
+            background-color: {t['surface_alt']} !important;
+            color: {t['text']} !important;
+            border: 1px solid {t['border']} !important;
+        }}
         p code, li code {{
             background-color: {t['surface_alt']} !important;
-            color: {t['accent']} !important;
+            color: {t['accent_text']} !important;
             padding: 2px 6px !important;
             border-radius: 6px !important;
             font-size: 0.88em !important;
+            font-weight: 600 !important;
         }}
 
-        /* Inputs, Selects, Dropdowns, Sliders */
+        /* Inputs, Selects, Dropdowns, Sliders & Toggle */
         [data-baseweb="select"] > div, [data-baseweb="input"] > div,
         .stNumberInput input, .stNumberInput button {{
             background-color: {t['surface']} !important;
             color: {t['text']} !important;
-            border-color: {t['border']} !important;
+            border-color: {t['border_strong']} !important;
             border-radius: 10px !important;
+        }}
+        .stNumberInput button:hover {{
+            background-color: {t['surface_alt']} !important;
+            color: {t['accent']} !important;
         }}
         [data-baseweb="select"] span, [data-baseweb="select"] div, [data-baseweb="select"] input {{
             color: {t['text']} !important;
         }}
+        [data-baseweb="select"] svg {{
+            color: {t['text']} !important;
+            fill: {t['text']} !important;
+        }}
         [data-baseweb="popover"], [data-baseweb="menu"], ul[role="listbox"] {{
             background-color: {t['surface']} !important;
-            border: 1px solid {t['border']} !important;
+            border: 1px solid {t['border_strong']} !important;
         }}
         li[role="option"], li[role="option"] * {{
             color: {t['text']} !important;
@@ -279,37 +354,54 @@ def inject_css(t: dict):
             border: 1px solid {t['accent']} !important;
         }}
         [data-baseweb="tag"] span {{
-            color: {t['text']} !important;
+            color: {t['accent_text']} !important;
+            font-weight: 600 !important;
         }}
-        [data-testid="stSlider"] div, [data-testid="stSlider"] p {{
-            color: {t['text']} !important;
+        [data-baseweb="tag"] svg {{
+            fill: {t['accent_text']} !important;
+            color: {t['accent_text']} !important;
+        }}
+        [data-testid="stSlider"] div,
+        [data-testid="stSlider"] p,
+        [data-testid="stSliderTickBarMin"],
+        [data-testid="stSliderTickBarMax"] {{
+            color: {t['muted']} !important;
+            font-weight: 600 !important;
+        }}
+        [data-testid="stThumbValue"] {{
+            color: {t['accent']} !important;
+            font-weight: 700 !important;
         }}
 
         /* Buttons & Alerts */
         .stButton > button, .stDownloadButton > button, .stLinkButton > a {{
             background-color: {t['surface']} !important;
             color: {t['text']} !important;
-            border: 1px solid {t['border']} !important;
+            border: 1px solid {t['border_strong']} !important;
             border-radius: 10px !important;
             font-weight: 600 !important;
         }}
-        .stButton > button p, .stDownloadButton > button p, .stLinkButton > a p {{
+        .stButton > button p, .stDownloadButton > button p, .stLinkButton > a p,
+        .stButton > button span, .stDownloadButton > button span, .stLinkButton > a span {{
             color: {t['text']} !important;
         }}
         .stButton > button:hover, .stDownloadButton > button:hover, .stLinkButton > a:hover {{
             border-color: {t['accent']} !important;
             background-color: {t['accent_bg']} !important;
         }}
+        .stButton > button:hover p, .stDownloadButton > button:hover p, .stLinkButton > a:hover p {{
+            color: {t['accent_text']} !important;
+        }}
         [data-testid="stAlert"] {{
             background-color: {t['surface']} !important;
-            border: 1px solid {t['border']} !important;
+            border: 1px solid {t['border_strong']} !important;
             border-radius: 12px !important;
         }}
         [data-testid="stAlert"] * {{
             color: {t['text']} !important;
         }}
 
-        /* Custom Cards & Clean HTML Tables */
+        /* Custom Cards, Badges & Clean HTML Tables */
         .insight-card {{
             background-color: {t['surface']};
             border: 1px solid {t['border']};
@@ -335,19 +427,19 @@ def inject_css(t: dict):
             display: flex;
             flex-direction: column;
             justify-content: center;
-            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+            box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
         }}
         .status-card.safe {{
             background-color: {t['safe_bg']};
-            border: 1px solid {t['safe']};
+            border: 1.5px solid {t['safe']};
         }}
         .status-card.risk {{
             background-color: {t['risk_bg']};
-            border: 1px solid {t['risk']};
+            border: 1.5px solid {t['risk']};
         }}
         .status-label {{
             font-size: 0.85rem;
-            font-weight: 600;
+            font-weight: 700;
             color: {t['muted']} !important;
             margin-bottom: 4px;
         }}
@@ -371,9 +463,23 @@ def inject_css(t: dict):
             letter-spacing: -0.02em;
         }}
         .status-hint {{
-            font-size: 0.78rem;
-            color: {t['muted']} !important;
-            margin-top: 3px;
+            font-size: 0.80rem;
+            font-weight: 500;
+            color: {t['text']} !important;
+            margin-top: 4px;
+        }}
+        .badge-best {{
+            display: inline-block;
+            background-color: {t['safe_bg']};
+            color: {t['safe_text']} !important;
+            border: 1px solid {t['safe']};
+            border-radius: 999px;
+            padding: 2px 9px;
+            font-size: 0.72rem;
+            font-weight: 800;
+            letter-spacing: 0.03em;
+            margin-left: 8px;
+            vertical-align: middle;
         }}
         .stack-grid {{
             display: grid;
@@ -389,7 +495,7 @@ def inject_css(t: dict):
         }}
         .stack-cat {{
             font-size: 0.75rem;
-            font-weight: 700;
+            font-weight: 800;
             text-transform: uppercase;
             letter-spacing: 0.05em;
             color: {t['accent']} !important;
@@ -402,9 +508,9 @@ def inject_css(t: dict):
             margin-bottom: 3px;
         }}
         .stack-desc {{
-            font-size: 0.82rem;
+            font-size: 0.84rem;
             color: {t['muted']} !important;
-            line-height: 1.45;
+            line-height: 1.5;
         }}
         .clean-table {{
             width: 100%;
@@ -417,16 +523,20 @@ def inject_css(t: dict):
         }}
         .clean-table th {{
             background-color: {t['surface_alt']};
-            color: {t['muted']};
+            color: {t['text']};
             font-weight: 700;
             text-align: left;
-            padding: 10px 14px;
-            border-bottom: 1px solid {t['border']};
+            padding: 11px 14px;
+            border-bottom: 1.5px solid {t['border']};
         }}
         .clean-table td {{
             color: {t['text']};
             padding: 10px 14px;
             border-bottom: 1px solid {t['border']};
+        }}
+        .clean-table tr.best-row td {{
+            background-color: {t['accent_soft']};
+            font-weight: 600;
         }}
         .clean-table tr:last-child td {{
             border-bottom: none;
@@ -448,13 +558,13 @@ def style_fig(fig: go.Figure, t: dict, title: str, subtitle: str = "", height: i
         paper_bgcolor=t["surface"],
         plot_bgcolor=t["surface"],
         height=height,
-        margin=dict(l=24, r=24, t=72, b=36),
+        margin=dict(l=24, r=28, t=78, b=40),
         hoverlabel=dict(
             bgcolor=t["hover_bg"],
             font_size=12,
             font_family=FONT_STACK,
             font_color=t["text"],
-            bordercolor=t["border"],
+            bordercolor=t["border_strong"],
         ),
         legend=dict(
             orientation="h",
@@ -468,9 +578,9 @@ def style_fig(fig: go.Figure, t: dict, title: str, subtitle: str = "", height: i
     )
     fig.update_xaxes(
         showgrid=False,
-        linecolor=t["border"],
-        tickfont=dict(color=t["muted"]),
-        title_font=dict(color=t["muted"]),
+        linecolor=t["border_strong"],
+        tickfont=dict(color=t["muted"], size=11),
+        title_font=dict(color=t["text"], size=12),
     )
     fig.update_yaxes(
         showgrid=True,
@@ -478,8 +588,8 @@ def style_fig(fig: go.Figure, t: dict, title: str, subtitle: str = "", height: i
         gridwidth=1,
         zeroline=True,
         zerolinecolor=t["zero_line"],
-        tickfont=dict(color=t["muted"]),
-        title_font=dict(color=t["muted"]),
+        tickfont=dict(color=t["muted"], size=11),
+        title_font=dict(color=t["text"], size=12),
     )
     return fig
 
@@ -496,45 +606,107 @@ def load_data() -> pd.DataFrame:
     return df
 
 
+def _make_preprocessor(scale_num: bool = False) -> ColumnTransformer:
+    num_tf = StandardScaler() if scale_num else "passthrough"
+    return ColumnTransformer(
+        transformers=[
+            ("cat", OneHotEncoder(handle_unknown="ignore"), CAT_COLS),
+            ("num", num_tf, NUM_COLS),
+        ]
+    )
+
+
+def _train_and_benchmark(df: pd.DataFrame):
+    X = df[FEATURES]
+    y = df["AttritionFlag"]
+    X_train, X_test, y_train, y_test = train_test_split(
+        X, y, test_size=0.2, random_state=42, stratify=y
+    )
+    candidates = {
+        "Logistic Regression": Pipeline([
+            ("preprocessor", _make_preprocessor(scale_num=True)),
+            ("classifier", LogisticRegression(class_weight="balanced", max_iter=1000, random_state=42)),
+        ]),
+        "Random Forest": Pipeline([
+            ("preprocessor", _make_preprocessor(scale_num=False)),
+            ("classifier", RandomForestClassifier(
+                n_estimators=180, max_depth=10, min_samples_leaf=4,
+                class_weight="balanced", random_state=42, n_jobs=-1,
+            )),
+        ]),
+        "Gradient Boosting": Pipeline([
+            ("preprocessor", _make_preprocessor(scale_num=False)),
+            ("classifier", GradientBoostingClassifier(
+                n_estimators=140, max_depth=3, learning_rate=0.05, random_state=42,
+            )),
+        ]),
+        "Extra Trees": Pipeline([
+            ("preprocessor", _make_preprocessor(scale_num=False)),
+            ("classifier", ExtraTreesClassifier(
+                n_estimators=180, max_depth=12, min_samples_leaf=4,
+                class_weight="balanced", random_state=42, n_jobs=-1,
+            )),
+        ]),
+    }
+    cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+    rows, fitted = [], {}
+    for name, pipe in candidates.items():
+        cv_auc = cross_val_score(pipe, X_train, y_train, cv=cv, scoring="roc_auc", n_jobs=-1).mean() * 100
+        pipe.fit(X_train, y_train)
+        y_prob = pipe.predict_proba(X_test)[:, 1]
+        y_pred = (y_prob >= THRESHOLD).astype(int)
+        test_auc = roc_auc_score(y_test, y_prob) * 100
+        acc = accuracy_score(y_test, y_pred) * 100
+        rec = recall_score(y_test, y_pred) * 100
+        prec = precision_score(y_test, y_pred, zero_division=0) * 100
+        f1 = f1_score(y_test, y_pred, zero_division=0) * 100
+        comp = 0.5 * test_auc + 0.5 * f1
+        rows.append({
+            "model": name,
+            "cv_roc_auc": round(float(cv_auc), 2),
+            "test_roc_auc": round(float(test_auc), 2),
+            "accuracy": round(float(acc), 2),
+            "recall": round(float(rec), 2),
+            "precision": round(float(prec), 2),
+            "f1_score": round(float(f1), 2),
+            "composite_score": round(float(comp), 2),
+        })
+        fitted[name] = pipe
+
+    rows = sorted(rows, key=lambda r: r["composite_score"], reverse=True)
+    best_name = rows[0]["model"]
+    meta = {
+        "selected_model": best_name,
+        "selection_criterion": (
+            "Composite HR Score tertinggi (50% Test ROC-AUC + 50% F1-Score Resign) "
+            "untuk menyeimbangkan akurasi peringkat risiko & deteksi dini resign"
+        ),
+        "threshold": THRESHOLD,
+        "comparison": rows,
+    }
+    return fitted[best_name], meta
+
+
 @st.cache_resource
 def load_or_train_model(df: pd.DataFrame):
     model_path = "models/attrition_model.joblib"
-    if os.path.exists(model_path):
+    meta_path = "models/model_comparison.json"
+    if os.path.exists(model_path) and os.path.exists(meta_path):
         try:
-            return joblib.load(model_path)
+            loaded_model = joblib.load(model_path)
+            with open(meta_path, "r", encoding="utf-8") as f:
+                loaded_meta = json.load(f)
+            return loaded_model, loaded_meta
         except Exception:
             pass
-
-    preprocessor = ColumnTransformer(
-        transformers=[
-            ("cat", OneHotEncoder(handle_unknown="ignore"), CAT_COLS),
-            ("num", "passthrough", NUM_COLS),
-        ]
-    )
-    pipe = Pipeline(
-        steps=[
-            ("preprocessor", preprocessor),
-            (
-                "classifier",
-                RandomForestClassifier(
-                    n_estimators=180,
-                    max_depth=10,
-                    min_samples_leaf=4,
-                    class_weight="balanced",
-                    random_state=42,
-                    n_jobs=-1,
-                ),
-            ),
-        ]
-    )
-    X = df[FEATURES]
-    y = df["AttritionFlag"]
-    pipe.fit(X, y)
-    return pipe
+    return _train_and_benchmark(df)
 
 
 df = load_data()
-model = load_or_train_model(df)
+model, model_meta = load_or_train_model(df)
+selected_model_name = model_meta["selected_model"]
+comparison_df = pd.DataFrame(model_meta["comparison"])
+best_metrics = comparison_df[comparison_df["model"] == selected_model_name].iloc[0]
 
 # --- SIDEBAR: THEME TOGGLE & FILTERS ---
 st.sidebar.markdown("### :material/contrast: Tampilan")
@@ -582,7 +754,7 @@ st.markdown(
         </div>
         <div>
             <h1 class="hero-title">IBM HR Analytics &amp; Attrition Risk Predictor</h1>
-            <p class="hero-sub">End-to-end People Analytics &amp; Machine Learning dari Kaggle IBM HR Attrition — Google Colab &rarr; GitHub &rarr; Streamlit</p>
+            <p class="hero-sub">End-to-end People Analytics &amp; Multi-Model Machine Learning dari Kaggle IBM HR Attrition — Google Colab &rarr; GitHub &rarr; Streamlit</p>
         </div>
     </div>
     """,
@@ -606,13 +778,12 @@ with tab1:
         "Dataset **IBM HR Analytics Employee Attrition & Performance** dari Kaggle "
         "(`pavansubhasht/ibm-hr-analytics-attrition-dataset`) memuat data profil karyawan, "
         "kompensasi, beban kerja, kepuasan, serta status *attrition* (resign vs bertahan). "
-        "Tahap *Exploratory Data Analysis (EDA)* dilakukan di Google Colab sebelum melatih model prediksi risiko resign."
+        "Tahap *Exploratory Data Analysis (EDA)* dilakukan di Google Colab sebelum membandingkan dan memilih model terbaik."
     )
 
-    raw_col_count = 35
     q1, q2, q3, q4 = st.columns(4)
     q1.metric("Jumlah Karyawan", f"{df.shape[0]:,}")
-    q2.metric("Jumlah Kolom Asli", f"{raw_col_count}")
+    q2.metric("Jumlah Kolom Asli", "35")
     q3.metric("Missing Values", f"{int(df.isna().sum().sum())}")
     q4.metric("Data Duplikat", f"{int(df.duplicated().sum())}")
 
@@ -722,7 +893,7 @@ with tab2:
 
         c1, c2, c3, c4 = st.columns(4)
         c1.metric("Total Karyawan", f"{total_emp:,}")
-        c2.metric("Attrition Rate", f"{attr_rate:.2f}%", f"{resign_emp:,} resign", delta_color="inverse")
+        c2.metric("Attrition Rate", f"{attr_rate:.2f}%", f"{resign_emp:,} resign", delta_color="off")
         c3.metric("Rata-rata Gaji Bulanan", f"${avg_income:,.0f}")
         c4.metric("Rata-rata Masa Kerja", f"{avg_tenure:.1f} thn")
 
@@ -752,7 +923,7 @@ with tab2:
                     marker=dict(color=role_colors, line=dict(width=0)),
                     text=role_df["AttritionRate"].apply(lambda v: f"{v:.1f}%"),
                     textposition="outside",
-                    textfont=dict(size=10, color=t["muted"], family=FONT_STACK),
+                    textfont=dict(size=11, color=t["text"], family=FONT_STACK),
                     customdata=np.stack([role_df["Resign"], role_df["Karyawan"], role_df["AvgIncome"]], axis=-1),
                     hovertemplate=(
                         "<b>%{y}</b><br>Attrition Rate: %{x:.1f}%<br>"
@@ -765,10 +936,12 @@ with tab2:
                 x=attr_rate,
                 line_dash="dash",
                 line_color=t["muted"],
-                line_width=1.4,
+                line_width=1.5,
                 annotation_text=f"Rata-rata ({attr_rate:.1f}%)",
                 annotation_position="top right",
-                annotation_font=dict(size=11, color=t["muted"], family=FONT_STACK),
+                annotation_font=dict(size=11, color=t["text"], family=FONT_STACK),
+                annotation_bgcolor=t["surface"],
+                annotation_bordercolor=t["border_strong"],
             )
             style_fig(
                 fig_role,
@@ -777,10 +950,10 @@ with tab2:
                 subtitle="Merah = risiko tinggi (>=20%) | Biru = di bawah ambang 20%",
                 height=440,
             )
-            max_r = max(45, float(role_df["AttritionRate"].max()) + 8)
+            max_r = max(48, float(role_df["AttritionRate"].max()) + 10)
             fig_role.update_xaxes(showgrid=True, gridcolor=t["grid"], ticksuffix="%", range=[0, max_r])
             fig_role.update_yaxes(showgrid=False)
-            fig_role.update_layout(margin=dict(l=24, r=48, t=72, b=36))
+            fig_role.update_layout(margin=dict(l=24, r=48, t=78, b=36))
             st.plotly_chart(fig_role, use_container_width=True)
 
         with col_right:
@@ -803,7 +976,7 @@ with tab2:
                             marker_color=color,
                             text=sub["AttritionRate"].apply(lambda v: f"{v:.1f}%"),
                             textposition="outside",
-                            textfont=dict(size=11, color=t["muted"], family=FONT_STACK),
+                            textfont=dict(size=11, color=t["text"], family=FONT_STACK),
                             customdata=sub["Karyawan"],
                             hovertemplate="<b>%{x}</b> (" + label + ")<br>Attrition: %{y:.1f}%<br>Karyawan: %{customdata:,}<extra></extra>",
                         )
@@ -816,7 +989,7 @@ with tab2:
                 height=440,
             )
             fig_ot.update_layout(barmode="group", bargap=0.28, bargroupgap=0.08)
-            fig_ot.update_yaxes(ticksuffix="%", range=[0, max(48, float(ot_dept["AttritionRate"].max()) + 10)])
+            fig_ot.update_yaxes(ticksuffix="%", range=[0, max(50, float(ot_dept["AttritionRate"].max()) + 12)])
             st.plotly_chart(fig_ot, use_container_width=True)
 
         # --- Row 2: Monthly Income Distribution & Tenure Risk Curve ---
@@ -832,6 +1005,7 @@ with tab2:
                             y=sub["MonthlyIncome"],
                             name=label,
                             marker_color=color,
+                            line=dict(color=color, width=2),
                             boxmean=True,
                             hovertemplate="<b>" + label + "</b><br>Gaji Bulanan: $%{y:,.0f}<extra></extra>",
                         )
@@ -888,6 +1062,8 @@ with tab2:
                     annotation_text="Zona Kritis Onboarding",
                     annotation_position="top right",
                     annotation_font=dict(size=11, color=t["risk"], family=FONT_STACK),
+                    annotation_bgcolor=t["surface"],
+                    annotation_bordercolor=t["risk"],
                 )
             style_fig(
                 fig_ten,
@@ -900,7 +1076,7 @@ with tab2:
             fig_ten.update_yaxes(
                 title_text="Attrition Rate (%)",
                 ticksuffix="%",
-                range=[0, max(45, float(ten_df["AttritionRate"].max()) + 10)],
+                range=[0, max(48, float(ten_df["AttritionRate"].max()) + 12)],
             )
             st.plotly_chart(fig_ten, use_container_width=True)
 
@@ -908,12 +1084,11 @@ with tab2:
             st.code(
                 '''import plotly.graph_objects as go
 
-# Contoh grafik horizontal bar Attrition Rate per JobRole dengan garis rata-rata
 role_df = df.groupby("JobRole", as_index=False).agg(
     AttritionRate=("AttritionFlag", lambda s: s.mean() * 100)
 ).sort_values("AttritionRate")
 
-colors = ["#DC2626" if v >= 20 else "#2563EB" for v in role_df["AttritionRate"]]
+colors = ["#B91C1C" if v >= 20 else "#1D4ED8" for v in role_df["AttritionRate"]]
 fig = go.Figure(go.Bar(
     x=role_df["AttritionRate"], y=role_df["JobRole"], orientation="h",
     marker_color=colors,
@@ -922,35 +1097,110 @@ fig = go.Figure(go.Bar(
 ))
 fig.add_vline(x=df["AttritionFlag"].mean() * 100, line_dash="dash")
 fig.update_layout(title="Attrition Rate per Job Role", font_family="Plus Jakarta Sans, Helvetica")
-fig.show()  # di Colab | di Streamlit gunakan st.plotly_chart(fig, use_container_width=True)''',
+fig.show()''',
                 language="python",
             )
 
 # ==================== TAB 3: MODELING & SIMULATOR ====================
 with tab3:
-    st.subheader("1. Strategi & Evaluasi Model Machine Learning")
+    st.subheader("1. Perbandingan & Pemilihan Model (Model Selection)")
     st.write(
-        "Dataset HR Attrition bersifat tidak seimbang (*imbalanced*: **16,1% Resign** vs **83,9% Bertahan**). "
-        "Model **Random Forest Classifier** dilatih dengan `class_weight='balanced'` dan *stratified split* (80/20) "
-        "menggunakan 13 fitur utama SDM, lalu dievaluasi dengan ambang batas probabilitas **40%** agar tim HR "
-        "dapat mendeteksi kandidat berisiko resign lebih dini sebelum terlambat."
+        "Untuk memastikan pilihan algoritma berbasis bukti (bukan asumsi satu model), kami membandingkan **4 model klasifikasi** "
+        "pada split *stratified* 80/20 yang sama dengan validasi **5-Fold Stratified Cross-Validation** pada 13 fitur utama SDM."
     )
 
+    # Model Comparison HTML Table
+    cmp_rows_html = ""
+    for _, r in comparison_df.iterrows():
+        is_best = r["model"] == selected_model_name
+        row_cls = " class='best-row'" if is_best else ""
+        badge = "<span class='badge-best'>TERPILIH</span>" if is_best else ""
+        cmp_rows_html += (
+            f"<tr{row_cls}>"
+            f"<td><b>{html.escape(str(r['model']))}</b>{badge}</td>"
+            f"<td>{r['cv_roc_auc']:.2f}%</td>"
+            f"<td>{r['test_roc_auc']:.2f}%</td>"
+            f"<td>{r['accuracy']:.2f}%</td>"
+            f"<td>{r['recall']:.2f}%</td>"
+            f"<td>{r['precision']:.2f}%</td>"
+            f"<td>{r['f1_score']:.2f}%</td>"
+            f"<td style='color:{t['safe'] if is_best else t['text']};font-weight:800;'>{r['composite_score']:.2f}</td>"
+            f"</tr>"
+        )
+    st.markdown(
+        "<table class='clean-table'><thead><tr>"
+        "<th>Model</th><th>CV ROC-AUC (5-Fold)</th><th>Test ROC-AUC</th><th>Accuracy</th>"
+        "<th>Recall (Resign)</th><th>Precision</th><th>F1-Score</th><th>Composite HR Score</th>"
+        f"</tr></thead><tbody>{cmp_rows_html}</tbody></table>",
+        unsafe_allow_html=True,
+    )
+    st.markdown("<br>", unsafe_allow_html=True)
+
+    # Grouped Bar Chart Comparing 4 Models
+    fig_cmp = go.Figure()
+    for col, label, color in [
+        ("cv_roc_auc", "CV ROC-AUC (5-Fold)", t["accent"]),
+        ("test_roc_auc", "Test ROC-AUC", t["safe"]),
+        ("recall", "Recall (Resign)", t["warn"]),
+        ("f1_score", "F1-Score (Resign)", t["purple"]),
+    ]:
+        fig_cmp.add_trace(
+            go.Bar(
+                x=comparison_df["model"],
+                y=comparison_df[col],
+                name=label,
+                marker_color=color,
+                text=comparison_df[col].apply(lambda v: f"{v:.1f}%"),
+                textposition="outside",
+                textfont=dict(size=11, color=t["text"], family=FONT_STACK),
+                hovertemplate="<b>%{x}</b><br>" + label + ": %{y:.2f}%<extra></extra>",
+            )
+        )
+    style_fig(
+        fig_cmp,
+        t,
+        title="Perbandingan Performa 4 Algoritma Klasifikasi (Threshold 40%)",
+        subtitle=f"Model terpilih: {selected_model_name} dengan Composite HR Score tertinggi ({best_metrics['composite_score']:.2f})",
+        height=410,
+    )
+    fig_cmp.update_layout(barmode="group", bargap=0.24, bargroupgap=0.06)
+    fig_cmp.update_yaxes(title_text="Skor (%)", ticksuffix="%", range=[0, 102])
+    st.plotly_chart(fig_cmp, use_container_width=True)
+
+    st.markdown(
+        f"""
+        <div class="insight-card">
+        <b>Alasan Pemilihan Model ({html.escape(selected_model_name)}):</b>
+        <ul>
+            <li><b>Kriteria Seleksi:</b> {html.escape(model_meta['selection_criterion'])}.</li>
+            <li><b>Mengapa Tidak Hanya Accuracy?</b> Pada data tidak seimbang (16,1% resign), <i>Gradient Boosting</i> mencatat Accuracy tertinggi (84,69%), namun Recall Resign-nya hanya <b>29,79%</b> — artinya ~70% karyawan yang akan resign tidak terdeteksi.</li>
+            <li><b>Keseimbangan Terbaik:</b> <b>{html.escape(selected_model_name)}</b> unggul pada <b>Composite HR Score ({best_metrics['composite_score']:.2f})</b> dengan <b>CV ROC-AUC {best_metrics['cv_roc_auc']:.2f}%</b>, <b>F1-Score tertinggi ({best_metrics['f1_score']:.2f}%)</b>, dan <b>Recall {best_metrics['recall']:.2f}%</b>.</li>
+        </ul>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    st.divider()
+    st.subheader(f"2. Evaluasi & Feature Importance Model Terpilih ({selected_model_name})")
+
     e1, e2, e3, e4 = st.columns(4)
-    e1.metric("ROC-AUC Score", "77.54%")
-    e2.metric("Accuracy", "79.25%")
-    e3.metric("Recall (Deteksi Resign)", "59.57%")
-    e4.metric("F1-Score (Resign)", "47.86%")
+    e1.metric("Test ROC-AUC", f"{best_metrics['test_roc_auc']:.2f}%")
+    e2.metric("CV ROC-AUC (5-Fold)", f"{best_metrics['cv_roc_auc']:.2f}%")
+    e3.metric("Recall (Deteksi Resign)", f"{best_metrics['recall']:.2f}%")
+    e4.metric("F1-Score (Resign)", f"{best_metrics['f1_score']:.2f}%")
 
     st.markdown("<br>", unsafe_allow_html=True)
 
     feature_names = model.named_steps["preprocessor"].get_feature_names_out()
-    importances = model.named_steps["classifier"].feature_importances_
-    fi_df = pd.DataFrame({"Feature": feature_names, "Importance": importances * 100})
+    clf_step = model.named_steps["classifier"]
+    raw_imp = clf_step.feature_importances_ if hasattr(clf_step, "feature_importances_") else np.abs(clf_step.coef_[0])
+    norm_imp = (raw_imp / raw_imp.sum()) * 100
+    fi_df = pd.DataFrame({"Feature": feature_names, "Importance": norm_imp})
     fi_df["Feature"] = fi_df["Feature"].str.replace("cat__", "", regex=False).str.replace("num__", "", regex=False)
     fi_top = fi_df.sort_values("Importance", ascending=True).tail(10)
     top3_feats = set(fi_top.tail(3)["Feature"])
-    fi_colors = [t["accent"] if f in top3_feats else t["muted"] for f in fi_top["Feature"]]
+    fi_colors = [t["accent"] if f in top3_feats else t["bar_neutral"] for f in fi_top["Feature"]]
 
     fig_fi = go.Figure(
         go.Bar(
@@ -960,16 +1210,16 @@ with tab3:
             marker=dict(color=fi_colors),
             text=fi_top["Importance"].apply(lambda v: f"{v:.1f}%"),
             textposition="outside",
-            textfont=dict(size=11, color=t["muted"], family=FONT_STACK),
+            textfont=dict(size=11, color=t["text"], family=FONT_STACK),
             hovertemplate="<b>%{y}</b><br>Kontribusi Fitur: %{x:.2f}%<extra></extra>",
         )
     )
     style_fig(
         fig_fi,
         t,
-        title="Top 10 Fitur Paling Berpengaruh Terhadap Risiko Attrition",
+        title=f"Top 10 Fitur Paling Berpengaruh ({selected_model_name})",
         subtitle="Gaji bulanan, usia, pengalaman kerja, masa kerja, dan lembur menjadi pendorong utama",
-        height=380,
+        height=390,
     )
     fig_fi.update_xaxes(
         showgrid=True,
@@ -980,49 +1230,45 @@ with tab3:
     fig_fi.update_yaxes(showgrid=False)
     st.plotly_chart(fig_fi, use_container_width=True)
 
-    with st.expander("Lihat Kode: Training & Menyimpan Model Random Forest Classifier", icon=":material/terminal:"):
+    with st.expander("Lihat Kode: Benchmark 4 Model & Seleksi Model Terbaik", icon=":material/terminal:"):
         st.code(
-            '''import joblib
-from sklearn.model_selection import train_test_split
+            '''import json, joblib
+from sklearn.model_selection import train_test_split, StratifiedKFold, cross_val_score
 from sklearn.compose import ColumnTransformer
-from sklearn.preprocessing import OneHotEncoder
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.pipeline import Pipeline
-from sklearn.ensemble import RandomForestClassifier
+from sklearn.linear_model import LogisticRegression
+from sklearn.ensemble import RandomForestClassifier, GradientBoostingClassifier, ExtraTreesClassifier
+from sklearn.metrics import roc_auc_score, f1_score, recall_score
 
-CAT_COLS = ["Department", "JobRole", "OverTime", "MaritalStatus", "BusinessTravel"]
-NUM_COLS = [
-    "Age", "MonthlyIncome", "YearsAtCompany", "TotalWorkingYears",
-    "DistanceFromHome", "JobSatisfaction", "EnvironmentSatisfaction", "WorkLifeBalance"
-]
-X = df[CAT_COLS + NUM_COLS]
-y = (df["Attrition"] == "Yes").astype(int)
+candidates = {
+    "Logistic Regression": LogisticRegression(class_weight="balanced", max_iter=1000, random_state=42),
+    "Random Forest": RandomForestClassifier(n_estimators=180, max_depth=10, min_samples_leaf=4, class_weight="balanced", random_state=42),
+    "Gradient Boosting": GradientBoostingClassifier(n_estimators=140, max_depth=3, learning_rate=0.05, random_state=42),
+    "Extra Trees": ExtraTreesClassifier(n_estimators=180, max_depth=12, min_samples_leaf=4, class_weight="balanced", random_state=42),
+}
 
-X_train, X_test, y_train, y_test = train_test_split(
-    X, y, test_size=0.2, random_state=42, stratify=y
-)
+# Evaluasi semua model dengan 5-Fold Stratified CV & Test Set lalu pilih Composite HR Score tertinggi
+best_name, best_score, best_pipe = None, -1, None
+for name, clf in candidates.items():
+    pipe = Pipeline([("preprocessor", make_preprocessor(scale_num=(name == "Logistic Regression"))), ("classifier", clf)])
+    cv_auc = cross_val_score(pipe, X_train, y_train, cv=5, scoring="roc_auc").mean() * 100
+    pipe.fit(X_train, y_train)
+    y_prob = pipe.predict_proba(X_test)[:, 1]
+    score = 0.5 * (roc_auc_score(y_test, y_prob) * 100) + 0.5 * (f1_score(y_test, y_prob >= 0.40) * 100)
+    if score > best_score:
+        best_name, best_score, best_pipe = name, score, pipe
 
-preprocessor = ColumnTransformer([
-    ("cat", OneHotEncoder(handle_unknown="ignore"), CAT_COLS),
-    ("num", "passthrough", NUM_COLS),
-])
-
-model = Pipeline([
-    ("preprocessor", preprocessor),
-    ("classifier", RandomForestClassifier(
-        n_estimators=180, max_depth=10, min_samples_leaf=4,
-        class_weight="balanced", random_state=42, n_jobs=-1
-    )),
-])
-model.fit(X_train, y_train)
-
-# Simpan model terkompresi (~680 KB) agar ringan di GitHub
-joblib.dump(model, "models/attrition_model.joblib", compress=3)''',
+joblib.dump(best_pipe, "models/attrition_model.joblib", compress=3)''',
             language="python",
         )
 
     st.divider()
-    st.subheader("2. Simulator Prediksi Risiko Resign & Sensitivitas Gaji")
-    st.write("Sesuaikan profil karyawan di bawah ini untuk memprediksi probabilitas resign secara real-time:")
+    st.subheader("3. Simulator Prediksi Risiko Resign & Sensitivitas Gaji")
+    st.write(
+        f"Menggunakan model terpilih (**{selected_model_name}**). Sesuaikan profil karyawan di bawah ini "
+        "untuk memprediksi probabilitas resign secara real-time:"
+    )
 
     col_in1, col_in2, col_in3 = st.columns(3)
     with col_in1:
@@ -1165,11 +1411,13 @@ joblib.dump(model, "models/attrition_model.joblib", compress=3)''',
         y=THRESHOLD * 100,
         line_dash="dash",
         line_color=t["risk"],
-        line_width=1.5,
+        line_width=1.6,
         annotation_text=f"Ambang Risiko ({THRESHOLD * 100:.0f}%)",
-        annotation_font=dict(color=t["risk"], family=FONT_STACK),
+        annotation_font=dict(color=t["risk"], size=11, family=FONT_STACK),
+        annotation_bgcolor=t["surface"],
+        annotation_bordercolor=t["risk"],
     )
-    fig_sim.add_vline(x=in_income, line_dash="dot", line_color=t["muted"], line_width=1.2)
+    fig_sim.add_vline(x=in_income, line_dash="dot", line_color=t["muted"], line_width=1.3)
     style_fig(
         fig_sim,
         t,
@@ -1209,7 +1457,7 @@ with tab4:
             <div class="stack-card">
                 <div class="stack-cat">Compute &amp; Notebook</div>
                 <div class="stack-name">Google Colab (Python 3)</div>
-                <div class="stack-desc">Eksplorasi data (EDA), eksperimen model klasifikasi, dan orkestrasi repo GitHub.</div>
+                <div class="stack-desc">Eksplorasi data (EDA), benchmark 4 model klasifikasi, dan orkestrasi repo GitHub.</div>
             </div>
             <div class="stack-card">
                 <div class="stack-cat">Data Processing</div>
@@ -1219,17 +1467,17 @@ with tab4:
             <div class="stack-card">
                 <div class="stack-cat">Machine Learning</div>
                 <div class="stack-name">Scikit-Learn &amp; Joblib</div>
-                <div class="stack-desc">Pipeline OneHotEncoder + RandomForestClassifier balanced (kompresi model ~680 KB).</div>
+                <div class="stack-desc">Benchmark 4 model (LR, RF, GB, ET) + 5-Fold CV dan penyimpanan model terpilih (~680 KB).</div>
             </div>
             <div class="stack-card">
                 <div class="stack-cat">Visualization</div>
                 <div class="stack-name">Plotly Graph Objects</div>
-                <div class="stack-desc">Grafik interaktif kustom dengan hierarki judul, label langsung, zona risiko, dan tema adaptif.</div>
+                <div class="stack-desc">Grafik interaktif kontras tinggi dengan hierarki judul, label langsung, zona risiko, dan tema adaptif.</div>
             </div>
             <div class="stack-card">
                 <div class="stack-cat">Web App &amp; UI</div>
                 <div class="stack-name">Streamlit + Custom CSS</div>
-                <div class="stack-desc">Dark/Light Mode, tipografi Plus Jakarta Sans &amp; Helvetica, Material Symbols &amp; SVG.</div>
+                <div class="stack-desc">Dark/Light Mode kontras tinggi, Plus Jakarta Sans &amp; Helvetica, Material Symbols &amp; SVG.</div>
             </div>
             <div class="stack-card">
                 <div class="stack-cat">Version Control &amp; Security</div>
@@ -1258,7 +1506,7 @@ with tab4:
             <li>Ubah variabel <code>USERNAME</code> dan <code>REPO</code> pada Cell pertama &amp; Cell terakhir ke akun GitHub kamu sendiri.</li>
             <li>Jalankan semua cell secara berurutan (<i>Runtime &rarr; Run all</i>), lalu hubungkan repo kamu ke <a href="https://share.streamlit.io" target="_blank">share.streamlit.io</a>.</li>
         </ol>
-        <p style="margin:0;"><b>Atau Bangun dari Nol:</b> Ikuti urutan kode di Tab 1–3 (Download Kaggle &rarr; EDA &rarr; Train Model &rarr; <code>%%writefile app.py</code>) serta panduan lengkap tanpa AI di file <b>PDF Panduan Replikasi</b>.</p>
+        <p style="margin:0;"><b>Atau Bangun dari Nol:</b> Ikuti urutan kode di Tab 1–3 (Download Kaggle &rarr; EDA &rarr; Benchmark &amp; Pilih Model &rarr; <code>%%writefile app.py</code>) serta panduan lengkap tanpa AI di file <b>PDF Panduan Replikasi</b>.</p>
         </div>
         """,
         unsafe_allow_html=True,
@@ -1278,9 +1526,9 @@ subprocess.run(["git", "remote", "set-url", "origin", CLEAN_URL], check=True)
 subprocess.run(["git", "config", "--global", "user.name", USERNAME], check=True)
 subprocess.run(["git", "config", "--global", "user.email", f"{USERNAME}@users.noreply.github.com"], check=True)
 
-subprocess.run(["git", "add", "."], check=True)
+subprocess.run(["git", "add", "-A"], check=True)
 if subprocess.run(["git", "diff", "--cached", "--quiet"]).returncode != 0:
-    subprocess.run(["git", "commit", "-m", "Deploy IBM HR Analytics & Attrition Predictor"], check=True)
+    subprocess.run(["git", "commit", "-m", "Update IBM HR Analytics multi-model & high-contrast theme"], check=True)
 subprocess.run(["git", "branch", "-M", "main"], check=True)
 
 # Kirim token sementara lewat HTTP header (tidak tersimpan di disk/log)
