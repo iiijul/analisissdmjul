@@ -624,12 +624,22 @@ def inject_css(t: dict):
             color: {t["text"]} !important;
             -webkit-text-fill-color: {t["text"]} !important;
         }}
-        /* Multiselect filter tags: crisp white text & close icon on royal blue in Light & Dark Mode */
+        /* Multiselect filter tags: high-specificity override (beats stSidebar span/svg rules) */
+        [data-testid="stSidebar"] [data-baseweb="tag"],
+        [data-testid="stMultiSelect"] [data-baseweb="tag"],
         [data-baseweb="tag"] {{
             background-color: #2563EB !important;
             border: 1px solid #1D4ED8 !important;
             color: #FFFFFF !important;
         }}
+        [data-testid="stSidebar"] [data-baseweb="tag"] *,
+        [data-testid="stSidebar"] [data-baseweb="tag"] span,
+        [data-testid="stSidebar"] [data-baseweb="tag"] div,
+        [data-testid="stSidebar"] [data-baseweb="tag"] svg,
+        [data-testid="stSidebar"] [data-baseweb="tag"] svg path,
+        [data-testid="stMultiSelect"] [data-baseweb="tag"] *,
+        [data-testid="stMultiSelect"] [data-baseweb="tag"] span,
+        [data-testid="stMultiSelect"] [data-baseweb="tag"] svg,
         [data-baseweb="tag"] *,
         [data-baseweb="tag"] span,
         [data-baseweb="tag"] svg {{
