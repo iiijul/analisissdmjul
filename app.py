@@ -1,3 +1,4 @@
+import html
 import os
 import joblib
 import numpy as np
@@ -5,19 +6,32 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 from sklearn.compose import ColumnTransformer
-from sklearn.ensemble import RandomForestRegressor
+from sklearn.ensemble import RandomForestClassifier
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder
 
 st.set_page_config(
-    page_title="Superstore Sales Analytics & Profit Predictor",
-    page_icon=":material/monitoring:",
+    page_title="IBM HR Analytics & Attrition Risk Predictor",
+    page_icon=":material/groups:",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
-FEATURES = ["Category", "Sub-Category", "Region", "Segment", "Ship Mode", "Sales", "Quantity", "Discount"]
-REPO_URL = "https://github.com/iiijul/streamlit_app"
+CAT_COLS = ["Department", "JobRole", "OverTime", "MaritalStatus", "BusinessTravel"]
+NUM_COLS = [
+    "Age",
+    "MonthlyIncome",
+    "YearsAtCompany",
+    "TotalWorkingYears",
+    "DistanceFromHome",
+    "JobSatisfaction",
+    "EnvironmentSatisfaction",
+    "WorkLifeBalance",
+]
+FEATURES = CAT_COLS + NUM_COLS
+THRESHOLD = 0.40
+REPO_URL = "https://github.com/iiijul/analisissdmjul"
+NOTEBOOK_NAME = "hr_attrition_colab_github_streamlit.ipynb"
 FONT_STACK = "'Plus Jakarta Sans', 'Helvetica Neue', Helvetica, Arial, sans-serif"
 
 
@@ -35,10 +49,10 @@ def get_theme(dark_mode: bool) -> dict:
             "accent": "#38BDF8",
             "accent_bg": "#0C4A6E",
             "accent_soft": "rgba(56, 189, 248, 0.16)",
-            "profit": "#34D399",
-            "profit_bg": "rgba(52, 211, 153, 0.16)",
-            "loss": "#F87171",
-            "loss_bg": "rgba(248, 113, 113, 0.16)",
+            "safe": "#34D399",
+            "safe_bg": "rgba(52, 211, 153, 0.16)",
+            "risk": "#F87171",
+            "risk_bg": "rgba(248, 113, 113, 0.16)",
             "code_bg": "#0F172A",
             "code_text": "#E2E8F0",
             "grid": "rgba(148, 163, 184, 0.14)",
@@ -57,10 +71,10 @@ def get_theme(dark_mode: bool) -> dict:
         "accent": "#2563EB",
         "accent_bg": "#EFF6FF",
         "accent_soft": "rgba(37, 99, 235, 0.12)",
-        "profit": "#059669",
-        "profit_bg": "rgba(5, 150, 105, 0.12)",
-        "loss": "#DC2626",
-        "loss_bg": "rgba(220, 38, 38, 0.10)",
+        "safe": "#059669",
+        "safe_bg": "rgba(5, 150, 105, 0.12)",
+        "risk": "#DC2626",
+        "risk_bg": "rgba(220, 38, 38, 0.10)",
         "code_bg": "#F1F5F9",
         "code_text": "#0F172A",
         "grid": "rgba(15, 23, 42, 0.08)",
@@ -143,7 +157,7 @@ def inject_css(t: dict):
             width: 48px;
             height: 48px;
             border-radius: 14px;
-            background: linear-gradient(135deg, {t['accent']}, {t['profit']});
+            background: linear-gradient(135deg, {t['accent']}, {t['safe']});
             display: flex;
             align-items: center;
             justify-content: center;
@@ -323,13 +337,13 @@ def inject_css(t: dict):
             justify-content: center;
             box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
         }}
-        .status-card.profit {{
-            background-color: {t['profit_bg']};
-            border: 1px solid {t['profit']};
+        .status-card.safe {{
+            background-color: {t['safe_bg']};
+            border: 1px solid {t['safe']};
         }}
-        .status-card.loss {{
-            background-color: {t['loss_bg']};
-            border: 1px solid {t['loss']};
+        .status-card.risk {{
+            background-color: {t['risk_bg']};
+            border: 1px solid {t['risk']};
         }}
         .status-label {{
             font-size: 0.85rem;
@@ -342,17 +356,17 @@ def inject_css(t: dict):
             align-items: center;
             gap: 8px;
         }}
-        .status-value-profit {{
-            font-size: 1.55rem;
+        .status-value-safe {{
+            font-size: 1.45rem;
             font-weight: 800;
-            color: {t['profit']} !important;
+            color: {t['safe']} !important;
             line-height: 1.15;
             letter-spacing: -0.02em;
         }}
-        .status-value-loss {{
-            font-size: 1.55rem;
+        .status-value-risk {{
+            font-size: 1.45rem;
             font-weight: 800;
-            color: {t['loss']} !important;
+            color: {t['risk']} !important;
             line-height: 1.15;
             letter-spacing: -0.02em;
         }}
@@ -443,67 +457,79 @@ def style_fig(fig: go.Figure, t: dict, title: str, subtitle: str = "", height: i
             bordercolor=t["border"],
         ),
         legend=dict(
-            orientation="h", yanchor="bottom", y=1.01, xanchor="right", x=1.0,
-            title=None, font=dict(size=12, color=t["text"]),
+            orientation="h",
+            yanchor="bottom",
+            y=1.01,
+            xanchor="right",
+            x=1.0,
+            title=None,
+            font=dict(size=12, color=t["text"]),
         ),
     )
-    fig.update_xaxes(showgrid=False, linecolor=t["border"], tickfont=dict(color=t["muted"]), title_font=dict(color=t["muted"]))
+    fig.update_xaxes(
+        showgrid=False,
+        linecolor=t["border"],
+        tickfont=dict(color=t["muted"]),
+        title_font=dict(color=t["muted"]),
+    )
     fig.update_yaxes(
-        showgrid=True, gridcolor=t["grid"], gridwidth=1,
-        zeroline=True, zerolinecolor=t["zero_line"],
-        tickfont=dict(color=t["muted"]), title_font=dict(color=t["muted"]),
+        showgrid=True,
+        gridcolor=t["grid"],
+        gridwidth=1,
+        zeroline=True,
+        zerolinecolor=t["zero_line"],
+        tickfont=dict(color=t["muted"]),
+        title_font=dict(color=t["muted"]),
     )
     return fig
 
 
-def fmt_k(val: float) -> str:
-    sign = "-" if val < 0 else ""
-    v = abs(val)
-    if v >= 1_000_000:
-        return f"{sign}${v/1_000_000:.2f}M"
-    if v >= 1_000:
-        return f"{sign}${v/1_000:.1f}K"
-    return f"{sign}${v:.0f}"
-
-
 @st.cache_data
-def load_data():
-    df = pd.read_csv("data/superstore.csv", encoding="latin1")
-    df["Order Date"] = pd.to_datetime(df["Order Date"])
-    df["Ship Date"] = pd.to_datetime(df["Ship Date"])
-    df["Year"] = df["Order Date"].dt.year
-    df["YearMonth"] = df["Order Date"].dt.to_period("M").astype(str)
-    df["Shipping Days"] = (df["Ship Date"] - df["Order Date"]).dt.days
-    df["Profit Margin (%)"] = (df["Profit"] / df["Sales"]) * 100
+def load_data() -> pd.DataFrame:
+    df = pd.read_csv("data/hr_attrition.csv")
+    df["AttritionFlag"] = (df["Attrition"] == "Yes").astype(int)
+    df["TenureGroup"] = pd.cut(
+        df["YearsAtCompany"],
+        bins=[-1, 1, 3, 5, 10, 50],
+        labels=["0-1 thn", "2-3 thn", "4-5 thn", "6-10 thn", ">10 thn"],
+    ).astype(str)
     return df
 
 
 @st.cache_resource
-def load_or_train_model(df):
-    model_path = "models/profit_model.joblib"
+def load_or_train_model(df: pd.DataFrame):
+    model_path = "models/attrition_model.joblib"
     if os.path.exists(model_path):
         try:
             return joblib.load(model_path)
         except Exception:
             pass
 
-    cat_cols = ["Category", "Sub-Category", "Region", "Segment", "Ship Mode"]
-    num_cols = ["Sales", "Quantity", "Discount"]
     preprocessor = ColumnTransformer(
         transformers=[
-            ("cat", OneHotEncoder(handle_unknown="ignore"), cat_cols),
-            ("num", "passthrough", num_cols),
+            ("cat", OneHotEncoder(handle_unknown="ignore"), CAT_COLS),
+            ("num", "passthrough", NUM_COLS),
         ]
     )
-    pipe = Pipeline(steps=[
-        ("preprocessor", preprocessor),
-        ("regressor", RandomForestRegressor(
-            n_estimators=120, max_depth=14, min_samples_leaf=3, random_state=42, n_jobs=-1
-        )),
-    ])
+    pipe = Pipeline(
+        steps=[
+            ("preprocessor", preprocessor),
+            (
+                "classifier",
+                RandomForestClassifier(
+                    n_estimators=180,
+                    max_depth=10,
+                    min_samples_leaf=4,
+                    class_weight="balanced",
+                    random_state=42,
+                    n_jobs=-1,
+                ),
+            ),
+        ]
+    )
     X = df[FEATURES]
-    y_margin = df["Profit"] / df["Sales"]
-    pipe.fit(X, y_margin)
+    y = df["AttritionFlag"]
+    pipe.fit(X, y)
     return pipe
 
 
@@ -520,23 +546,23 @@ st.sidebar.divider()
 st.sidebar.markdown("### :material/tune: Filter Dashboard")
 st.sidebar.caption("Berlaku pada Tab 2 (Dashboard Analitik) dan Tab 4 (Data).")
 
-years = sorted(df["Year"].unique())
-selected_years = st.sidebar.multiselect("Tahun", years, default=years)
+departments = sorted(df["Department"].unique())
+selected_depts = st.sidebar.multiselect("Department", departments, default=departments)
 
-regions = sorted(df["Region"].unique())
-selected_regions = st.sidebar.multiselect("Region", regions, default=regions)
+roles = sorted(df[df["Department"].isin(selected_depts)]["JobRole"].unique())
+selected_roles = st.sidebar.multiselect("Job Role", roles, default=roles)
 
-categories = sorted(df["Category"].unique())
-selected_categories = st.sidebar.multiselect("Category", categories, default=categories)
+overtime_opts = sorted(df["OverTime"].unique())
+selected_overtime = st.sidebar.multiselect("OverTime (Lembur)", overtime_opts, default=overtime_opts)
 
-segments = sorted(df["Segment"].unique())
-selected_segments = st.sidebar.multiselect("Segment", segments, default=segments)
+genders = sorted(df["Gender"].unique())
+selected_genders = st.sidebar.multiselect("Gender", genders, default=genders)
 
 filtered_df = df[
-    (df["Year"].isin(selected_years))
-    & (df["Region"].isin(selected_regions))
-    & (df["Category"].isin(selected_categories))
-    & (df["Segment"].isin(selected_segments))
+    (df["Department"].isin(selected_depts))
+    & (df["JobRole"].isin(selected_roles))
+    & (df["OverTime"].isin(selected_overtime))
+    & (df["Gender"].isin(selected_genders))
 ]
 
 st.sidebar.divider()
@@ -548,14 +574,15 @@ st.markdown(
     <div class="hero-wrap">
         <div class="hero-icon">
             <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M3 3v18h18"/>
-                <path d="M7 15l4-4 4 3 5-6"/>
-                <circle cx="20" cy="8" r="1.5" fill="#FFFFFF"/>
+                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/>
+                <circle cx="9" cy="7" r="4"/>
+                <path d="M22 21v-2a4 4 0 0 0-3-3.87"/>
+                <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
             </svg>
         </div>
         <div>
-            <h1 class="hero-title">Superstore Sales Analytics &amp; Profit Predictor</h1>
-            <p class="hero-sub">End-to-end Data Analytics &amp; Machine Learning dari Kaggle Superstore Sales — Google Colab &rarr; GitHub &rarr; Streamlit</p>
+            <h1 class="hero-title">IBM HR Analytics &amp; Attrition Risk Predictor</h1>
+            <p class="hero-sub">End-to-end People Analytics &amp; Machine Learning dari Kaggle IBM HR Attrition — Google Colab &rarr; GitHub &rarr; Streamlit</p>
         </div>
     </div>
     """,
@@ -563,25 +590,29 @@ st.markdown(
 )
 st.markdown("<br>", unsafe_allow_html=True)
 
-tab1, tab2, tab3, tab4 = st.tabs([
-    ":material/travel_explore: 1. Ringkasan & EDA",
-    ":material/monitoring: 2. Dashboard Analitik",
-    ":material/neurology: 3. Modeling & Simulator",
-    ":material/dataset: 4. Data & Cara Replikasi",
-])
+tab1, tab2, tab3, tab4 = st.tabs(
+    [
+        ":material/travel_explore: 1. Ringkasan & EDA",
+        ":material/monitoring: 2. Dashboard Analitik",
+        ":material/neurology: 3. Modeling & Simulator",
+        ":material/dataset: 4. Data & Cara Replikasi",
+    ]
+)
 
 # ==================== TAB 1: RINGKASAN & EDA ====================
 with tab1:
     st.subheader("1. Gambaran Dataset & Kualitas Data")
     st.write(
-        "Dataset **Sample Superstore** dari Kaggle (`vivek468/superstore-dataset-final`) berisi catatan "
-        "transaksi penjualan retail di Amerika Serikat selama 4 tahun (**2014–2017**). "
-        "Sebelum membangun dashboard dan model prediksi, dilakukan tahap *Exploratory Data Analysis (EDA)* di Google Colab."
+        "Dataset **IBM HR Analytics Employee Attrition & Performance** dari Kaggle "
+        "(`pavansubhasht/ibm-hr-analytics-attrition-dataset`) memuat data profil karyawan, "
+        "kompensasi, beban kerja, kepuasan, serta status *attrition* (resign vs bertahan). "
+        "Tahap *Exploratory Data Analysis (EDA)* dilakukan di Google Colab sebelum melatih model prediksi risiko resign."
     )
 
+    raw_col_count = 35
     q1, q2, q3, q4 = st.columns(4)
-    q1.metric("Jumlah Baris", f"{df.shape[0]:,}")
-    q2.metric("Jumlah Kolom", f"{df.shape[1]}")
+    q1.metric("Jumlah Karyawan", f"{df.shape[0]:,}")
+    q2.metric("Jumlah Kolom Asli", f"{raw_col_count}")
     q3.metric("Missing Values", f"{int(df.isna().sum().sum())}")
     q4.metric("Data Duplikat", f"{int(df.duplicated().sum())}")
 
@@ -591,11 +622,11 @@ with tab1:
         """
         <div class="insight-card">
         <ul>
-            <li><b>Performa Keseluruhan:</b> Total penjualan mencapai <b>$2,30 juta</b> dengan total profit <b>$286,4 ribu</b> (margin rata-rata <b>12,47%</b> dari 5.009 pesanan).</li>
-            <li><b>Anomali Kategori Furniture:</b> Penjualan Furniture ($742K) melampaui Office Supplies ($719K), namun margin profitnya sangat tipis (<b>2,49%</b>) dibanding Technology (<b>17,40%</b>) dan Office Supplies (<b>17,04%</b>).</li>
-            <li><b>Produk yang Merugi:</b> Sub-kategori <b>Tables (-$17,7K)</b>, <b>Bookcases (-$3,5K)</b>, dan <b>Supplies (-$1,2K)</b> menyumbang kerugian terbesar; sebaliknya <b>Copiers</b>, <b>Phones</b>, dan <b>Accessories</b> adalah motor profit utama.</li>
-            <li><b>Efek Diskon Tinggi:</b> Diskon mulai dari <b>30% ke atas</b> secara konsisten menggerus margin hingga rata-rata profit berubah negatif.</li>
-            <li><b>Pola Musiman:</b> Penjualan melonjak tajam setiap kuartal ke-4 (September–Desember).</li>
+            <li><b>Tingkat Attrition Keseluruhan:</b> Dari <b>1.470 karyawan</b>, sebanyak <b>237 orang (16,12%)</b> tercatat resign. Tiga kolom konstan (<code>EmployeeCount</code>, <code>Over18</code>, <code>StandardHours</code>) dikeluarkan dari pemodelan.</li>
+            <li><b>Faktor Lembur (OverTime):</b> Karyawan yang bekerja lembur memiliki tingkat resign <b>30,53%</b> — hampir <b>3 kali lipat</b> dibanding karyawan tanpa lembur (<b>10,44%</b>).</li>
+            <li><b>Kesenjangan Kompensasi:</b> Median gaji bulanan karyawan yang resign (<b>$3.202</b>) terpaut sekitar <b>38,5% lebih rendah</b> dibanding karyawan yang bertahan (<b>$5.204</b>).</li>
+            <li><b>Jabatan Paling Rentan:</b> <b>Sales Representative</b> mencatat attrition tertinggi (<b>39,76%</b>) dengan rata-rata gaji terendah ($2.626), diikuti <b>Laboratory Technician (23,94%)</b> dan <b>Human Resources (23,08%)</b>.</li>
+            <li><b>Risiko Tahun Pertama (Onboarding):</b> Karyawan dengan masa kerja <b>0–1 tahun</b> memiliki tingkat resign <b>34,88%</b>, lalu turun drastis menjadi <b>18,43%</b> (2–3 tahun) dan <b>8,13%</b> (&gt;10 tahun).</li>
         </ul>
         </div>
         """,
@@ -604,38 +635,54 @@ with tab1:
 
     col_a, col_b = st.columns(2)
     with col_a:
-        st.markdown("**Ringkasan Performa per Category**")
-        cat_tbl = df.groupby("Category", as_index=False).agg(
-            Sales=("Sales", "sum"),
-            Profit=("Profit", "sum"),
-            Orders=("Order ID", "nunique"),
-            Avg_Discount=("Discount", "mean"),
+        st.markdown("**Ringkasan Attrition per Department**")
+        dept_tbl = (
+            df.groupby("Department", as_index=False)
+            .agg(
+                Karyawan=("AttritionFlag", "count"),
+                Resign=("AttritionFlag", "sum"),
+                Attrition_Rate=("AttritionFlag", lambda s: s.mean() * 100),
+                Avg_Income=("MonthlyIncome", "mean"),
+            )
+            .sort_values("Attrition_Rate", ascending=False)
         )
-        cat_tbl["Margin"] = (cat_tbl["Profit"] / cat_tbl["Sales"]) * 100
-        rows_html = "".join(
-            f"<tr><td><b>{r['Category']}</b></td><td>${r['Sales']:,.0f}</td><td>${r['Profit']:,.0f}</td>"
-            f"<td>{r['Orders']:,}</td><td>{r['Avg_Discount']*100:.1f}%</td><td><b>{r['Margin']:.2f}%</b></td></tr>"
-            for _, r in cat_tbl.iterrows()
+        rows_dept = "".join(
+            f"<tr><td><b>{html.escape(str(r['Department']))}</b></td>"
+            f"<td>{int(r['Karyawan']):,}</td>"
+            f"<td>{int(r['Resign']):,}</td>"
+            f"<td style='color:{t['risk'] if r['Attrition_Rate'] >= 18 else t['safe']};font-weight:700;'>{r['Attrition_Rate']:.2f}%</td>"
+            f"<td>${r['Avg_Income']:,.0f}</td></tr>"
+            for _, r in dept_tbl.iterrows()
         )
         st.markdown(
-            f"<table class='clean-table'><thead><tr><th>Category</th><th>Sales</th><th>Profit</th>"
-            f"<th>Orders</th><th>Avg Diskon</th><th>Margin</th></tr></thead><tbody>{rows_html}</tbody></table>",
+            f"<table class='clean-table'><thead><tr><th>Department</th><th>Karyawan</th><th>Resign</th>"
+            f"<th>Attrition Rate</th><th>Avg Gaji</th></tr></thead><tbody>{rows_dept}</tbody></table>",
             unsafe_allow_html=True,
         )
 
     with col_b:
-        st.markdown("**5 Sub-Category dengan Profit Terendah (Perlu Evaluasi)**")
-        sub_low = df.groupby("Sub-Category", as_index=False)[["Sales", "Profit"]].sum().sort_values("Profit").head(5)
-        sub_low["Margin"] = (sub_low["Profit"] / sub_low["Sales"]) * 100
-        rows_low = "".join(
-            f"<tr><td><b>{r['Sub-Category']}</b></td><td>${r['Sales']:,.0f}</td>"
-            f"<td style='color:{t['loss'] if r['Profit'] < 0 else t['profit']};font-weight:700;'>${r['Profit']:,.0f}</td>"
-            f"<td style='color:{t['loss'] if r['Margin'] < 0 else t['profit']};font-weight:700;'>{r['Margin']:.2f}%</td></tr>"
-            for _, r in sub_low.iterrows()
+        st.markdown("**Top 5 Job Role dengan Attrition Rate Tertinggi**")
+        role_high = (
+            df.groupby("JobRole", as_index=False)
+            .agg(
+                Karyawan=("AttritionFlag", "count"),
+                Resign=("AttritionFlag", "sum"),
+                Attrition_Rate=("AttritionFlag", lambda s: s.mean() * 100),
+                Avg_Income=("MonthlyIncome", "mean"),
+            )
+            .sort_values("Attrition_Rate", ascending=False)
+            .head(5)
+        )
+        rows_role = "".join(
+            f"<tr><td><b>{html.escape(str(r['JobRole']))}</b></td>"
+            f"<td>{int(r['Karyawan']):,}</td>"
+            f"<td style='color:{t['risk'] if r['Attrition_Rate'] >= 20 else t['accent']};font-weight:700;'>{r['Attrition_Rate']:.2f}%</td>"
+            f"<td>${r['Avg_Income']:,.0f}</td></tr>"
+            for _, r in role_high.iterrows()
         )
         st.markdown(
-            f"<table class='clean-table'><thead><tr><th>Sub-Category</th><th>Sales</th><th>Profit</th>"
-            f"<th>Margin</th></tr></thead><tbody>{rows_low}</tbody></table>",
+            f"<table class='clean-table'><thead><tr><th>Job Role</th><th>Karyawan</th>"
+            f"<th>Attrition Rate</th><th>Avg Gaji</th></tr></thead><tbody>{rows_role}</tbody></table>",
             unsafe_allow_html=True,
         )
 
@@ -646,187 +693,235 @@ with tab1:
 import pandas as pd
 
 # 1. Download dataset publik dari Kaggle tanpa perlu upload kaggle.json
-path = kagglehub.dataset_download("vivek468/superstore-dataset-final")
+path = kagglehub.dataset_download("pavansubhasht/ibm-hr-analytics-attrition-dataset")
 csv_file = [f for f in os.listdir(path) if f.endswith(".csv")][0]
 os.makedirs("data", exist_ok=True)
-shutil.copy(os.path.join(path, csv_file), "data/superstore.csv")
+shutil.copy(os.path.join(path, csv_file), "data/hr_attrition.csv")
 
-# 2. Load & bersihkan tipe data
-df = pd.read_csv("data/superstore.csv", encoding="latin1")
-df["Order Date"] = pd.to_datetime(df["Order Date"])
-df["YearMonth"] = df["Order Date"].dt.to_period("M").astype(str)
-df["Profit Margin (%)"] = (df["Profit"] / df["Sales"]) * 100
+# 2. Load & buat kolom target numerik
+df = pd.read_csv("data/hr_attrition.csv")
+df["AttritionFlag"] = (df["Attrition"] == "Yes").astype(int)
 
-# 3. Cek kualitas data & ringkasan per kategori
+# 3. Cek kualitas data & ringkasan attrition per departemen & lembur
 print("Missing:", df.isna().sum().sum(), "| Duplikat:", df.duplicated().sum())
-print(df.groupby("Category")[["Sales", "Profit"]].sum())''',
+print(df.groupby("Department")["AttritionFlag"].mean() * 100)
+print(df.groupby("OverTime")["AttritionFlag"].mean() * 100)''',
             language="python",
         )
 
 # ==================== TAB 2: DASHBOARD ANALITIK ====================
 with tab2:
     if filtered_df.empty:
-        st.warning("Tidak ada data yang cocok dengan filter di sidebar.")
+        st.warning("Tidak ada data karyawan yang cocok dengan filter di sidebar.")
     else:
-        total_sales = filtered_df["Sales"].sum()
-        total_profit = filtered_df["Profit"].sum()
-        margin = (total_profit / total_sales * 100) if total_sales > 0 else 0.0
-        total_orders = filtered_df["Order ID"].nunique()
+        total_emp = len(filtered_df)
+        resign_emp = int(filtered_df["AttritionFlag"].sum())
+        attr_rate = (resign_emp / total_emp * 100) if total_emp > 0 else 0.0
+        avg_income = filtered_df["MonthlyIncome"].mean()
+        avg_tenure = filtered_df["YearsAtCompany"].mean()
 
         c1, c2, c3, c4 = st.columns(4)
-        c1.metric("Total Sales", fmt_k(total_sales))
-        c2.metric("Total Profit", fmt_k(total_profit))
-        c3.metric("Profit Margin", f"{margin:.2f}%")
-        c4.metric("Total Orders", f"{total_orders:,}")
+        c1.metric("Total Karyawan", f"{total_emp:,}")
+        c2.metric("Attrition Rate", f"{attr_rate:.2f}%", f"{resign_emp:,} resign", delta_color="inverse")
+        c3.metric("Rata-rata Gaji Bulanan", f"${avg_income:,.0f}")
+        c4.metric("Rata-rata Masa Kerja", f"{avg_tenure:.1f} thn")
 
         st.markdown("<br>", unsafe_allow_html=True)
 
-        # --- Row 1: Monthly Trend & Sub-Category Profit ---
+        # --- Row 1: Attrition by JobRole & OverTime Impact by Department ---
         col_left, col_right = st.columns([1.15, 1])
 
         with col_left:
-            monthly = filtered_df.groupby("YearMonth", as_index=False)[["Sales", "Profit"]].sum()
-            monthly["Margin"] = np.where(monthly["Sales"] > 0, (monthly["Profit"] / monthly["Sales"]) * 100, 0)
-            peak_row = monthly.loc[monthly["Sales"].idxmax()]
+            role_df = (
+                filtered_df.groupby("JobRole", as_index=False)
+                .agg(
+                    Karyawan=("AttritionFlag", "count"),
+                    Resign=("AttritionFlag", "sum"),
+                    AttritionRate=("AttritionFlag", lambda s: s.mean() * 100),
+                    AvgIncome=("MonthlyIncome", "mean"),
+                )
+                .sort_values("AttritionRate")
+            )
+            role_colors = [t["risk"] if v >= 20 else t["accent"] for v in role_df["AttritionRate"]]
 
-            fig_trend = go.Figure()
-            fig_trend.add_trace(go.Scatter(
-                x=monthly["YearMonth"], y=monthly["Sales"], name="Sales",
-                mode="lines", fill="tozeroy", fillcolor=t["accent_soft"],
-                line=dict(color=t["accent"], width=2.5),
-                customdata=monthly["Margin"],
-                hovertemplate="<b>Sales:</b> $%{y:,.0f}<br><b>Margin:</b> %{customdata:.1f}%<extra></extra>",
-            ))
-            fig_trend.add_trace(go.Scatter(
-                x=monthly["YearMonth"], y=monthly["Profit"], name="Profit",
-                mode="lines", line=dict(color=t["profit"], width=2.5),
-                hovertemplate="<b>Profit:</b> $%{y:,.0f}<extra></extra>",
-            ))
-            fig_trend.add_annotation(
-                x=peak_row["YearMonth"], y=peak_row["Sales"],
-                text=f"Puncak: {fmt_k(peak_row['Sales'])}",
-                showarrow=True, arrowhead=2, ax=-40, ay=-28,
-                font=dict(size=11, color=t["accent"], family=FONT_STACK),
-                bgcolor=t["surface"], bordercolor=t["accent"], borderwidth=1,
+            fig_role = go.Figure(
+                go.Bar(
+                    x=role_df["AttritionRate"],
+                    y=role_df["JobRole"],
+                    orientation="h",
+                    marker=dict(color=role_colors, line=dict(width=0)),
+                    text=role_df["AttritionRate"].apply(lambda v: f"{v:.1f}%"),
+                    textposition="outside",
+                    textfont=dict(size=10, color=t["muted"], family=FONT_STACK),
+                    customdata=np.stack([role_df["Resign"], role_df["Karyawan"], role_df["AvgIncome"]], axis=-1),
+                    hovertemplate=(
+                        "<b>%{y}</b><br>Attrition Rate: %{x:.1f}%<br>"
+                        "Resign: %{customdata[0]:.0f} dari %{customdata[1]:.0f} karyawan<br>"
+                        "Rata-rata Gaji: $%{customdata[2]:,.0f}<extra></extra>"
+                    ),
+                )
+            )
+            fig_role.add_vline(
+                x=attr_rate,
+                line_dash="dash",
+                line_color=t["muted"],
+                line_width=1.4,
+                annotation_text=f"Rata-rata ({attr_rate:.1f}%)",
+                annotation_position="top right",
+                annotation_font=dict(size=11, color=t["muted"], family=FONT_STACK),
             )
             style_fig(
-                fig_trend, t,
-                title="Tren Penjualan & Profit Bulanan",
-                subtitle="Lonjakan musiman konsisten terjadi di kuartal akhir (Q4)",
+                fig_role,
+                t,
+                title="Attrition Rate per Jabatan (Job Role)",
+                subtitle="Merah = risiko tinggi (>=20%) | Biru = di bawah ambang 20%",
                 height=440,
             )
-            fig_trend.update_layout(hovermode="x unified")
-            fig_trend.update_yaxes(tickprefix="$", separatethousands=True)
-            st.plotly_chart(fig_trend, use_container_width=True)
+            max_r = max(45, float(role_df["AttritionRate"].max()) + 8)
+            fig_role.update_xaxes(showgrid=True, gridcolor=t["grid"], ticksuffix="%", range=[0, max_r])
+            fig_role.update_yaxes(showgrid=False)
+            fig_role.update_layout(margin=dict(l=24, r=48, t=72, b=36))
+            st.plotly_chart(fig_role, use_container_width=True)
 
         with col_right:
-            sub_df = filtered_df.groupby("Sub-Category", as_index=False)[["Sales", "Profit"]].sum().sort_values("Profit")
-            sub_df["Margin"] = np.where(sub_df["Sales"] > 0, (sub_df["Profit"] / sub_df["Sales"]) * 100, 0)
-            sub_df["Color"] = np.where(sub_df["Profit"] >= 0, t["profit"], t["loss"])
-            sub_df["Label"] = sub_df["Profit"].apply(fmt_k)
-
-            fig_sub = go.Figure(go.Bar(
-                x=sub_df["Profit"], y=sub_df["Sub-Category"], orientation="h",
-                marker=dict(color=sub_df["Color"], line=dict(width=0)),
-                text=sub_df["Label"], textposition="outside",
-                textfont=dict(size=10, color=t["muted"], family=FONT_STACK),
-                customdata=np.stack([sub_df["Sales"], sub_df["Margin"]], axis=-1),
-                hovertemplate=(
-                    "<b>%{y}</b><br>Profit: $%{x:,.0f}<br>"
-                    "Sales: $%{customdata[0]:,.0f}<br>Margin: %{customdata[1]:.1f}%<extra></extra>"
-                ),
-            ))
+            ot_dept = (
+                filtered_df.groupby(["Department", "OverTime"], as_index=False)
+                .agg(
+                    Karyawan=("AttritionFlag", "count"),
+                    AttritionRate=("AttritionFlag", lambda s: s.mean() * 100),
+                )
+            )
+            fig_ot = go.Figure()
+            for ot_val, label, color in [("No", "Tanpa Lembur", t["safe"]), ("Yes", "Lembur (OverTime)", t["risk"])]:
+                sub = ot_dept[ot_dept["OverTime"] == ot_val]
+                if not sub.empty:
+                    fig_ot.add_trace(
+                        go.Bar(
+                            x=sub["Department"],
+                            y=sub["AttritionRate"],
+                            name=label,
+                            marker_color=color,
+                            text=sub["AttritionRate"].apply(lambda v: f"{v:.1f}%"),
+                            textposition="outside",
+                            textfont=dict(size=11, color=t["muted"], family=FONT_STACK),
+                            customdata=sub["Karyawan"],
+                            hovertemplate="<b>%{x}</b> (" + label + ")<br>Attrition: %{y:.1f}%<br>Karyawan: %{customdata:,}<extra></extra>",
+                        )
+                    )
             style_fig(
-                fig_sub, t,
-                title="Profit per Sub-Category (Untung vs Rugi)",
-                subtitle="Hijau = kontributor profit | Merah = produk merugi",
+                fig_ot,
+                t,
+                title="Dampak Lembur terhadap Attrition per Departemen",
+                subtitle="Lembur meningkatkan risiko resign hingga ~3x lipat di semua departemen",
                 height=440,
             )
-            fig_sub.update_xaxes(
-                showgrid=True, gridcolor=t["grid"],
-                zeroline=True, zerolinecolor=t["zero_line"], zerolinewidth=1.5, tickprefix="$",
-            )
-            fig_sub.update_yaxes(showgrid=False)
-            fig_sub.update_layout(margin=dict(l=24, r=56, t=72, b=36))
-            st.plotly_chart(fig_sub, use_container_width=True)
+            fig_ot.update_layout(barmode="group", bargap=0.28, bargroupgap=0.08)
+            fig_ot.update_yaxes(ticksuffix="%", range=[0, max(48, float(ot_dept["AttritionRate"].max()) + 10)])
+            st.plotly_chart(fig_ot, use_container_width=True)
 
-        # --- Row 2: Discount Impact & Region Performance ---
+        # --- Row 2: Monthly Income Distribution & Tenure Risk Curve ---
         col_left2, col_right2 = st.columns(2)
 
         with col_left2:
-            disc_df = filtered_df.groupby("Discount", as_index=False).agg(
-                Avg_Profit=("Profit", "mean"), Orders=("Order ID", "count")
-            )
-            disc_df["Color"] = np.where(disc_df["Avg_Profit"] >= 0, t["profit"], t["loss"])
-
-            fig_disc = go.Figure(go.Bar(
-                x=disc_df["Discount"] * 100, y=disc_df["Avg_Profit"],
-                marker=dict(color=disc_df["Color"]),
-                text=disc_df["Avg_Profit"].apply(lambda v: f"${v:,.0f}"),
-                textposition="outside",
-                textfont=dict(size=10, color=t["muted"], family=FONT_STACK),
-                customdata=disc_df["Orders"],
-                hovertemplate="<b>Diskon %{x:.0f}%</b><br>Rata-rata Profit: $%{y:,.2f}<br>Jumlah Item: %{customdata:,}<extra></extra>",
-            ))
-            fig_disc.add_vrect(
-                x0=27, x1=84, fillcolor=t["loss_bg"], line_width=0,
-                annotation_text="Zona Rugi (≥30%)", annotation_position="top right",
-                annotation_font=dict(size=11, color=t["loss"], family=FONT_STACK),
-            )
+            fig_inc = go.Figure()
+            for status, label, color in [("No", "Bertahan (No)", t["safe"]), ("Yes", "Resign (Yes)", t["risk"])]:
+                sub = filtered_df[filtered_df["Attrition"] == status]
+                if not sub.empty:
+                    fig_inc.add_trace(
+                        go.Box(
+                            y=sub["MonthlyIncome"],
+                            name=label,
+                            marker_color=color,
+                            boxmean=True,
+                            hovertemplate="<b>" + label + "</b><br>Gaji Bulanan: $%{y:,.0f}<extra></extra>",
+                        )
+                    )
             style_fig(
-                fig_disc, t,
-                title="Dampak Diskon Terhadap Rata-rata Profit",
-                subtitle="Rata-rata profit berbalik negatif mulai dari diskon 30%",
+                fig_inc,
+                t,
+                title="Distribusi Gaji Bulanan: Bertahan vs Resign",
+                subtitle="Karyawan yang resign terkonsentrasi pada rentang gaji lebih rendah",
                 height=410,
             )
-            fig_disc.update_xaxes(title_text="Tingkat Diskon (%)", ticksuffix="%")
-            fig_disc.update_yaxes(title_text="Rata-rata Profit ($)", tickprefix="$")
-            st.plotly_chart(fig_disc, use_container_width=True)
+            fig_inc.update_yaxes(title_text="Monthly Income ($)", tickprefix="$", separatethousands=True)
+            st.plotly_chart(fig_inc, use_container_width=True)
 
         with col_right2:
-            reg_df = filtered_df.groupby("Region", as_index=False)[["Sales", "Profit"]].sum().sort_values("Sales", ascending=False)
-            reg_df["Margin"] = np.where(reg_df["Sales"] > 0, (reg_df["Profit"] / reg_df["Sales"]) * 100, 0)
+            tenure_order = ["0-1 thn", "2-3 thn", "4-5 thn", "6-10 thn", ">10 thn"]
+            ten_df = (
+                filtered_df.groupby("TenureGroup", as_index=False)
+                .agg(
+                    Karyawan=("AttritionFlag", "count"),
+                    AttritionRate=("AttritionFlag", lambda s: s.mean() * 100),
+                )
+            )
+            ten_df["Order"] = ten_df["TenureGroup"].apply(
+                lambda x: tenure_order.index(x) if x in tenure_order else 99
+            )
+            ten_df = ten_df.sort_values("Order")
 
-            fig_reg = go.Figure()
-            fig_reg.add_trace(go.Bar(
-                x=reg_df["Region"], y=reg_df["Sales"], name="Sales",
-                marker_color=t["accent"], text=reg_df["Sales"].apply(fmt_k), textposition="outside",
-                textfont=dict(size=11, color=t["muted"], family=FONT_STACK),
-                customdata=reg_df["Margin"],
-                hovertemplate="<b>%{x}</b><br>Sales: $%{y:,.0f}<br>Margin: %{customdata:.1f}%<extra></extra>",
-            ))
-            fig_reg.add_trace(go.Bar(
-                x=reg_df["Region"], y=reg_df["Profit"], name="Profit",
-                marker_color=t["profit"], text=reg_df["Profit"].apply(fmt_k), textposition="outside",
-                textfont=dict(size=11, color=t["muted"], family=FONT_STACK),
-                customdata=reg_df["Margin"],
-                hovertemplate="<b>%{x}</b><br>Profit: $%{y:,.0f}<br>Margin: %{customdata:.1f}%<extra></extra>",
-            ))
+            fig_ten = go.Figure()
+            fig_ten.add_trace(
+                go.Scatter(
+                    x=ten_df["TenureGroup"],
+                    y=ten_df["AttritionRate"],
+                    mode="lines+markers+text",
+                    name="Attrition Rate",
+                    line=dict(color=t["accent"], width=3),
+                    marker=dict(
+                        size=10,
+                        color=[t["risk"] if v >= 25 else t["accent"] for v in ten_df["AttritionRate"]],
+                    ),
+                    text=ten_df["AttritionRate"].apply(lambda v: f"{v:.1f}%"),
+                    textposition="top center",
+                    textfont=dict(size=11, color=t["text"], family=FONT_STACK),
+                    customdata=ten_df["Karyawan"],
+                    hovertemplate="<b>Masa Kerja %{x}</b><br>Attrition Rate: %{y:.1f}%<br>Karyawan: %{customdata:,}<extra></extra>",
+                )
+            )
+            if "0-1 thn" in ten_df["TenureGroup"].values:
+                fig_ten.add_vrect(
+                    x0=-0.4,
+                    x1=0.4,
+                    fillcolor=t["risk_bg"],
+                    line_width=0,
+                    annotation_text="Zona Kritis Onboarding",
+                    annotation_position="top right",
+                    annotation_font=dict(size=11, color=t["risk"], family=FONT_STACK),
+                )
             style_fig(
-                fig_reg, t,
-                title="Perbandingan Sales & Profit per Region",
-                subtitle="Diurutkan dari wilayah dengan penjualan tertinggi",
+                fig_ten,
+                t,
+                title="Risiko Attrition Berdasarkan Masa Kerja",
+                subtitle="Risiko resign memuncak pada tahun pertama lalu menurun stabil",
                 height=410,
             )
-            fig_reg.update_layout(barmode="group", bargap=0.28, bargroupgap=0.08)
-            fig_reg.update_yaxes(tickprefix="$", separatethousands=True)
-            st.plotly_chart(fig_reg, use_container_width=True)
+            fig_ten.update_xaxes(title_text="Masa Kerja di Perusahaan")
+            fig_ten.update_yaxes(
+                title_text="Attrition Rate (%)",
+                ticksuffix="%",
+                range=[0, max(45, float(ten_df["AttritionRate"].max()) + 10)],
+            )
+            st.plotly_chart(fig_ten, use_container_width=True)
 
         with st.expander("Lihat Kode: Visualisasi Interaktif Plotly", icon=":material/terminal:"):
             st.code(
                 '''import plotly.graph_objects as go
 
-# Contoh grafik diverging bar Profit per Sub-Category dengan label langsung
-sub_df = df.groupby("Sub-Category", as_index=False)[["Sales", "Profit"]].sum().sort_values("Profit")
-colors = ["#059669" if v >= 0 else "#DC2626" for v in sub_df["Profit"]]
+# Contoh grafik horizontal bar Attrition Rate per JobRole dengan garis rata-rata
+role_df = df.groupby("JobRole", as_index=False).agg(
+    AttritionRate=("AttritionFlag", lambda s: s.mean() * 100)
+).sort_values("AttritionRate")
 
+colors = ["#DC2626" if v >= 20 else "#2563EB" for v in role_df["AttritionRate"]]
 fig = go.Figure(go.Bar(
-    x=sub_df["Profit"], y=sub_df["Sub-Category"], orientation="h",
+    x=role_df["AttritionRate"], y=role_df["JobRole"], orientation="h",
     marker_color=colors,
-    text=[f"${v/1000:.1f}K" for v in sub_df["Profit"]],
+    text=[f"{v:.1f}%" for v in role_df["AttritionRate"]],
     textposition="outside"
 ))
-fig.update_layout(title="Profit per Sub-Category", font_family="Plus Jakarta Sans, Helvetica")
+fig.add_vline(x=df["AttritionFlag"].mean() * 100, line_dash="dash")
+fig.update_layout(title="Attrition Rate per Job Role", font_family="Plus Jakarta Sans, Helvetica")
 fig.show()  # di Colab | di Streamlit gunakan st.plotly_chart(fig, use_container_width=True)''',
                 language="python",
             )
@@ -835,123 +930,164 @@ fig.show()  # di Colab | di Streamlit gunakan st.plotly_chart(fig, use_container
 with tab3:
     st.subheader("1. Strategi & Evaluasi Model Machine Learning")
     st.write(
-        "Karena nilai transaksi (*Sales*) memiliki rentang yang sangat lebar dan mengandung *outlier* besar, "
-        "model **Random Forest Regressor** dilatih untuk memprediksi **Profit Margin (`Profit / Sales`)** terlebih dahulu, "
-        "lalu merekonstruksi estimasi Profit dengan rumus `Profit = Sales × Prediksi Margin`. "
-        "Pendekatan ini meningkatkan R² Profit dari **7,9%** menjadi **71,4%**."
+        "Dataset HR Attrition bersifat tidak seimbang (*imbalanced*: **16,1% Resign** vs **83,9% Bertahan**). "
+        "Model **Random Forest Classifier** dilatih dengan `class_weight='balanced'` dan *stratified split* (80/20) "
+        "menggunakan 13 fitur utama SDM, lalu dievaluasi dengan ambang batas probabilitas **40%** agar tim HR "
+        "dapat mendeteksi kandidat berisiko resign lebih dini sebelum terlambat."
     )
 
     e1, e2, e3, e4 = st.columns(4)
-    e1.metric("R² (Profit Margin)", "96.18%")
-    e2.metric("R² (Profit $)", "71.37%")
-    e3.metric("MAE (Rata-rata Error)", "$18.10")
-    e4.metric("Akurasi Untung/Rugi", "94.65%")
+    e1.metric("ROC-AUC Score", "77.54%")
+    e2.metric("Accuracy", "79.25%")
+    e3.metric("Recall (Deteksi Resign)", "59.57%")
+    e4.metric("F1-Score (Resign)", "47.86%")
 
     st.markdown("<br>", unsafe_allow_html=True)
 
     feature_names = model.named_steps["preprocessor"].get_feature_names_out()
-    importances = model.named_steps["regressor"].feature_importances_
+    importances = model.named_steps["classifier"].feature_importances_
     fi_df = pd.DataFrame({"Feature": feature_names, "Importance": importances * 100})
-    fi_df["Feature"] = fi_df["Feature"].str.replace("cat__", "").str.replace("num__", "")
-    fi_top = fi_df.sort_values("Importance", ascending=True).tail(8)
-    fi_colors = [t["accent"] if f == "Discount" else t["muted"] for f in fi_top["Feature"]]
+    fi_df["Feature"] = fi_df["Feature"].str.replace("cat__", "", regex=False).str.replace("num__", "", regex=False)
+    fi_top = fi_df.sort_values("Importance", ascending=True).tail(10)
+    top3_feats = set(fi_top.tail(3)["Feature"])
+    fi_colors = [t["accent"] if f in top3_feats else t["muted"] for f in fi_top["Feature"]]
 
-    fig_fi = go.Figure(go.Bar(
-        x=fi_top["Importance"], y=fi_top["Feature"], orientation="h",
-        marker=dict(color=fi_colors),
-        text=fi_top["Importance"].apply(lambda v: f"{v:.1f}%"),
-        textposition="outside",
-        textfont=dict(size=11, color=t["muted"], family=FONT_STACK),
-        hovertemplate="<b>%{y}</b><br>Kontribusi: %{x:.2f}%<extra></extra>",
-    ))
-    style_fig(
-        fig_fi, t,
-        title="Top 8 Fitur Paling Berpengaruh Terhadap Profit Margin",
-        subtitle="Diskon mendominasi 88,8% variasi profit margin transaksi",
-        height=360,
+    fig_fi = go.Figure(
+        go.Bar(
+            x=fi_top["Importance"],
+            y=fi_top["Feature"],
+            orientation="h",
+            marker=dict(color=fi_colors),
+            text=fi_top["Importance"].apply(lambda v: f"{v:.1f}%"),
+            textposition="outside",
+            textfont=dict(size=11, color=t["muted"], family=FONT_STACK),
+            hovertemplate="<b>%{y}</b><br>Kontribusi Fitur: %{x:.2f}%<extra></extra>",
+        )
     )
-    fig_fi.update_xaxes(showgrid=True, gridcolor=t["grid"], ticksuffix="%", range=[0, 100])
+    style_fig(
+        fig_fi,
+        t,
+        title="Top 10 Fitur Paling Berpengaruh Terhadap Risiko Attrition",
+        subtitle="Gaji bulanan, usia, pengalaman kerja, masa kerja, dan lembur menjadi pendorong utama",
+        height=380,
+    )
+    fig_fi.update_xaxes(
+        showgrid=True,
+        gridcolor=t["grid"],
+        ticksuffix="%",
+        range=[0, max(18, float(fi_top["Importance"].max()) + 4)],
+    )
     fig_fi.update_yaxes(showgrid=False)
     st.plotly_chart(fig_fi, use_container_width=True)
 
-    with st.expander("Lihat Kode: Training & Menyimpan Model Random Forest", icon=":material/terminal:"):
+    with st.expander("Lihat Kode: Training & Menyimpan Model Random Forest Classifier", icon=":material/terminal:"):
         st.code(
             '''import joblib
 from sklearn.model_selection import train_test_split
 from sklearn.compose import ColumnTransformer
 from sklearn.preprocessing import OneHotEncoder
 from sklearn.pipeline import Pipeline
-from sklearn.ensemble import RandomForestRegressor
+from sklearn.ensemble import RandomForestClassifier
 
-features = ["Category", "Sub-Category", "Region", "Segment", "Ship Mode", "Sales", "Quantity", "Discount"]
-X = df[features]
-y_margin = df["Profit"] / df["Sales"]
-X_train, X_test, y_train, y_test = train_test_split(X, y_margin, test_size=0.2, random_state=42)
+CAT_COLS = ["Department", "JobRole", "OverTime", "MaritalStatus", "BusinessTravel"]
+NUM_COLS = [
+    "Age", "MonthlyIncome", "YearsAtCompany", "TotalWorkingYears",
+    "DistanceFromHome", "JobSatisfaction", "EnvironmentSatisfaction", "WorkLifeBalance"
+]
+X = df[CAT_COLS + NUM_COLS]
+y = (df["Attrition"] == "Yes").astype(int)
+
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.2, random_state=42, stratify=y
+)
 
 preprocessor = ColumnTransformer([
-    ("cat", OneHotEncoder(handle_unknown="ignore"), features[:5]),
-    ("num", "passthrough", features[5:]),
+    ("cat", OneHotEncoder(handle_unknown="ignore"), CAT_COLS),
+    ("num", "passthrough", NUM_COLS),
 ])
 
 model = Pipeline([
     ("preprocessor", preprocessor),
-    ("regressor", RandomForestRegressor(n_estimators=120, max_depth=14, min_samples_leaf=3, random_state=42)),
+    ("classifier", RandomForestClassifier(
+        n_estimators=180, max_depth=10, min_samples_leaf=4,
+        class_weight="balanced", random_state=42, n_jobs=-1
+    )),
 ])
 model.fit(X_train, y_train)
 
-# Simpan model terkompresi (~3.5 MB) agar ringan di GitHub
-joblib.dump(model, "models/profit_model.joblib", compress=3)''',
+# Simpan model terkompresi (~680 KB) agar ringan di GitHub
+joblib.dump(model, "models/attrition_model.joblib", compress=3)''',
             language="python",
         )
 
     st.divider()
-    st.subheader("2. Simulator Prediksi Profit & Sensitivitas Diskon")
-    st.write("Ubah kategori produk, nilai penjualan, dan slider diskon untuk melihat prediksi untung/rugi secara real-time:")
+    st.subheader("2. Simulator Prediksi Risiko Resign & Sensitivitas Gaji")
+    st.write("Sesuaikan profil karyawan di bawah ini untuk memprediksi probabilitas resign secara real-time:")
 
-    col_in1, col_in2 = st.columns(2)
+    col_in1, col_in2, col_in3 = st.columns(3)
     with col_in1:
-        in_category = st.selectbox("Category", sorted(df["Category"].unique()))
-        valid_subs = sorted(df[df["Category"] == in_category]["Sub-Category"].unique())
-        in_sub = st.selectbox("Sub-Category", valid_subs)
-        in_region = st.selectbox("Region", sorted(df["Region"].unique()))
-        in_segment = st.selectbox("Segment", sorted(df["Segment"].unique()))
+        in_dept = st.selectbox("Department", sorted(df["Department"].unique()))
+        valid_roles = sorted(df[df["Department"] == in_dept]["JobRole"].unique())
+        in_role = st.selectbox("Job Role", valid_roles)
+        in_overtime = st.selectbox("OverTime (Lembur)", ["No", "Yes"], index=1)
+        in_marital = st.selectbox("Marital Status", sorted(df["MaritalStatus"].unique()), index=2)
+        in_travel = st.selectbox("Business Travel", sorted(df["BusinessTravel"].unique()))
 
     with col_in2:
-        in_ship = st.selectbox("Ship Mode", sorted(df["Ship Mode"].unique()))
-        in_sales = st.number_input("Nilai Penjualan / Sales ($)", min_value=1.0, max_value=25000.0, value=500.0, step=50.0)
-        in_qty = st.slider("Quantity (Jumlah Barang)", min_value=1, max_value=14, value=3)
-        in_discount_pct = st.slider("Diskon (%)", min_value=0, max_value=80, value=10, step=5)
-        in_discount = in_discount_pct / 100.0
+        in_age = st.slider("Usia (Age)", min_value=18, max_value=60, value=29)
+        in_income = st.number_input(
+            "Gaji Bulanan / Monthly Income ($)", min_value=1000, max_value=20000, value=3200, step=200
+        )
+        in_years_co = st.slider("Masa Kerja di Perusahaan (Tahun)", min_value=0, max_value=35, value=1)
+        in_total_work = st.slider(
+            "Total Pengalaman Kerja (Tahun)", min_value=in_years_co, max_value=40, value=max(in_years_co, 4)
+        )
 
-    input_df = pd.DataFrame([{
-        "Category": in_category,
-        "Sub-Category": in_sub,
-        "Region": in_region,
-        "Segment": in_segment,
-        "Ship Mode": in_ship,
-        "Sales": in_sales,
-        "Quantity": in_qty,
-        "Discount": in_discount,
-    }])
+    with col_in3:
+        in_dist = st.slider("Jarak dari Rumah (DistanceFromHome)", min_value=1, max_value=29, value=12)
+        in_job_sat = st.slider("Job Satisfaction (1=Rendah, 4=Tinggi)", min_value=1, max_value=4, value=2)
+        in_env_sat = st.slider("Environment Satisfaction (1=Rendah, 4=Tinggi)", min_value=1, max_value=4, value=2)
+        in_wlb = st.slider("Work-Life Balance (1=Buruk, 4=Sangat Baik)", min_value=1, max_value=4, value=2)
 
-    pred_margin = float(model.predict(input_df)[0])
-    pred_profit = pred_margin * in_sales
+    input_df = pd.DataFrame(
+        [
+            {
+                "Department": in_dept,
+                "JobRole": in_role,
+                "OverTime": in_overtime,
+                "MaritalStatus": in_marital,
+                "BusinessTravel": in_travel,
+                "Age": in_age,
+                "MonthlyIncome": in_income,
+                "YearsAtCompany": in_years_co,
+                "TotalWorkingYears": in_total_work,
+                "DistanceFromHome": in_dist,
+                "JobSatisfaction": in_job_sat,
+                "EnvironmentSatisfaction": in_env_sat,
+                "WorkLifeBalance": in_wlb,
+            }
+        ]
+    )
+
+    pred_prob = float(model.predict_proba(input_df)[0][1])
+    pred_pct = pred_prob * 100
+    is_high_risk = pred_prob >= THRESHOLD
 
     m1, m2, m3 = st.columns(3)
-    m1.metric("Estimasi Profit", f"${pred_profit:,.2f}")
-    m2.metric("Estimasi Profit Margin", f"{pred_margin * 100:.1f}%")
-    if pred_profit >= 0:
+    m1.metric("Probabilitas Resign", f"{pred_pct:.1f}%")
+    m2.metric("Ambang Batas Intervensi HR", f"{THRESHOLD * 100:.0f}%")
+    if not is_high_risk:
         m3.markdown(
             f"""
-            <div class="status-card profit">
-                <div class="status-label">Status Prediksi</div>
+            <div class="status-card safe">
+                <div class="status-label">Status Risiko Retensi</div>
                 <div class="status-value-row">
-                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="{t['profit']}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="{t['safe']}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
                         <circle cx="12" cy="12" r="10"/><path d="M9 12l2 2 4-4"/>
                     </svg>
-                    <span class="status-value-profit">UNTUNG</span>
+                    <span class="status-value-safe">RISIKO RENDAH</span>
                 </div>
-                <div class="status-hint">Margin transaksi berada di zona positif</div>
+                <div class="status-hint">Profil karyawan berada di zona retensi aman</div>
             </div>
             """,
             unsafe_allow_html=True,
@@ -959,15 +1095,15 @@ joblib.dump(model, "models/profit_model.joblib", compress=3)''',
     else:
         m3.markdown(
             f"""
-            <div class="status-card loss">
-                <div class="status-label">Status Prediksi</div>
+            <div class="status-card risk">
+                <div class="status-label">Status Risiko Retensi</div>
                 <div class="status-value-row">
-                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="{t['loss']}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="{t['risk']}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
                         <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
                     </svg>
-                    <span class="status-value-loss">RUGI</span>
+                    <span class="status-value-risk">RISIKO TINGGI</span>
                 </div>
-                <div class="status-hint">Pertimbangkan menurunkan persentase diskon</div>
+                <div class="status-hint">Evaluasi lembur, kompensasi, atau sesi 1-on-1</div>
             </div>
             """,
             unsafe_allow_html=True,
@@ -975,63 +1111,87 @@ joblib.dump(model, "models/profit_model.joblib", compress=3)''',
 
     st.markdown("<br>", unsafe_allow_html=True)
 
-    disc_grid = np.arange(0, 0.85, 0.05)
-    sim_rows = pd.DataFrame([{
-        "Category": in_category,
-        "Sub-Category": in_sub,
-        "Region": in_region,
-        "Segment": in_segment,
-        "Ship Mode": in_ship,
-        "Sales": in_sales,
-        "Quantity": in_qty,
-        "Discount": d,
-    } for d in disc_grid])
-    sim_margins = model.predict(sim_rows)
-    sim_profits = sim_margins * in_sales
+    income_grid = np.arange(1500, 15500, 500)
+    sim_rows = pd.DataFrame(
+        [
+            {
+                "Department": in_dept,
+                "JobRole": in_role,
+                "OverTime": in_overtime,
+                "MaritalStatus": in_marital,
+                "BusinessTravel": in_travel,
+                "Age": in_age,
+                "MonthlyIncome": int(inc),
+                "YearsAtCompany": in_years_co,
+                "TotalWorkingYears": in_total_work,
+                "DistanceFromHome": in_dist,
+                "JobSatisfaction": in_job_sat,
+                "EnvironmentSatisfaction": in_env_sat,
+                "WorkLifeBalance": in_wlb,
+            }
+            for inc in income_grid
+        ]
+    )
+    sim_probs = model.predict_proba(sim_rows)[:, 1] * 100
 
     fig_sim = go.Figure()
-    fig_sim.add_trace(go.Scatter(
-        x=disc_grid * 100, y=sim_profits, name="Kurva Prediksi Profit",
-        mode="lines+markers", line=dict(color=t["accent"], width=3),
-        marker=dict(size=7, color=[t["profit"] if p >= 0 else t["loss"] for p in sim_profits]),
-        hovertemplate="<b>Diskon %{x:.0f}%</b><br>Prediksi Profit: $%{y:,.2f}<extra></extra>",
-    ))
-    fig_sim.add_trace(go.Scatter(
-        x=[in_discount_pct], y=[pred_profit], name="Pilihan Kamu",
-        mode="markers",
-        marker=dict(
-            size=14, symbol="diamond",
-            color=t["profit"] if pred_profit >= 0 else t["loss"],
-            line=dict(width=2, color=t["text"]),
-        ),
-        hovertemplate="<b>Pilihan Kamu (%{x:.0f}%)</b><br>Estimasi Profit: $%{y:,.2f}<extra></extra>",
-    ))
-    fig_sim.add_hline(
-        y=0, line_dash="dash", line_color=t["loss"], line_width=1.5,
-        annotation_text="Titik Impas ($0)", annotation_font=dict(color=t["loss"], family=FONT_STACK),
+    fig_sim.add_trace(
+        go.Scatter(
+            x=income_grid,
+            y=sim_probs,
+            name="Kurva Risiko Resign",
+            mode="lines+markers",
+            line=dict(color=t["accent"], width=3),
+            marker=dict(size=7, color=[t["risk"] if p >= THRESHOLD * 100 else t["safe"] for p in sim_probs]),
+            hovertemplate="<b>Gaji $%{x:,.0f}/bln</b><br>Probabilitas Resign: %{y:.1f}%<extra></extra>",
+        )
     )
-    fig_sim.add_vline(x=in_discount_pct, line_dash="dot", line_color=t["muted"], line_width=1.2)
+    fig_sim.add_trace(
+        go.Scatter(
+            x=[in_income],
+            y=[pred_pct],
+            name="Profil Saat Ini",
+            mode="markers",
+            marker=dict(
+                size=14,
+                symbol="diamond",
+                color=t["risk"] if is_high_risk else t["safe"],
+                line=dict(width=2, color=t["text"]),
+            ),
+            hovertemplate="<b>Profil Saat Ini ($%{x:,.0f})</b><br>Probabilitas Resign: %{y:.1f}%<extra></extra>",
+        )
+    )
+    fig_sim.add_hline(
+        y=THRESHOLD * 100,
+        line_dash="dash",
+        line_color=t["risk"],
+        line_width=1.5,
+        annotation_text=f"Ambang Risiko ({THRESHOLD * 100:.0f}%)",
+        annotation_font=dict(color=t["risk"], family=FONT_STACK),
+    )
+    fig_sim.add_vline(x=in_income, line_dash="dot", line_color=t["muted"], line_width=1.2)
     style_fig(
-        fig_sim, t,
-        title=f"Kurva Sensitivitas Diskon — {in_sub}",
-        subtitle=f"Simulasi perubahan profit pada nilai penjualan ${in_sales:,.0f} (hijau = untung, merah = rugi)",
+        fig_sim,
+        t,
+        title=f"Kurva Sensitivitas Gaji Bulanan — {in_role}",
+        subtitle=f"Simulasi perubahan probabilitas resign (OverTime: {in_overtime}, Masa Kerja: {in_years_co} thn)",
         height=400,
     )
-    fig_sim.update_xaxes(title_text="Diskon (%)", ticksuffix="%")
-    fig_sim.update_yaxes(title_text="Prediksi Profit ($)", tickprefix="$")
+    fig_sim.update_xaxes(title_text="Gaji Bulanan ($)", tickprefix="$", separatethousands=True)
+    fig_sim.update_yaxes(title_text="Probabilitas Resign (%)", ticksuffix="%", range=[0, 100])
     st.plotly_chart(fig_sim, use_container_width=True)
 
 # ==================== TAB 4: DATA & CARA REPLIKASI ====================
 with tab4:
-    st.subheader("Data Transaksi Terfilter")
-    st.write(f"Menampilkan **{len(filtered_df):,}** baris transaksi (maks. 500 baris pada pratinjau tabel).")
+    st.subheader("Data Karyawan Terfilter")
+    st.write(f"Menampilkan **{len(filtered_df):,}** baris data karyawan (maks. 500 baris pada pratinjau tabel).")
     st.dataframe(filtered_df.head(500), use_container_width=True)
 
     csv_bytes = filtered_df.to_csv(index=False).encode("utf-8")
     st.download_button(
         label="Download Data Terfilter (CSV)",
         data=csv_bytes,
-        file_name="superstore_filtered.csv",
+        file_name="hr_attrition_filtered.csv",
         mime="text/csv",
         icon=":material/download:",
     )
@@ -1044,27 +1204,27 @@ with tab4:
             <div class="stack-card">
                 <div class="stack-cat">Data Source</div>
                 <div class="stack-name">Kaggle &amp; KaggleHub</div>
-                <div class="stack-desc">Dataset publik Sample Superstore Sales (9.994 transaksi, 2014–2017).</div>
+                <div class="stack-desc">Dataset publik IBM HR Analytics Employee Attrition &amp; Performance (1.470 karyawan, 35 kolom).</div>
             </div>
             <div class="stack-card">
                 <div class="stack-cat">Compute &amp; Notebook</div>
                 <div class="stack-name">Google Colab (Python 3)</div>
-                <div class="stack-desc">Eksplorasi data (EDA), eksperimen model, dan manajemen file repo via terminal/cell.</div>
+                <div class="stack-desc">Eksplorasi data (EDA), eksperimen model klasifikasi, dan orkestrasi repo GitHub.</div>
             </div>
             <div class="stack-card">
                 <div class="stack-cat">Data Processing</div>
                 <div class="stack-name">Pandas &amp; NumPy</div>
-                <div class="stack-desc">Data cleaning, parsing tanggal, agregasi KPI, dan feature engineering.</div>
+                <div class="stack-desc">Data cleaning, encoding target attrition, pengelompokan masa kerja, dan agregasi KPI SDM.</div>
             </div>
             <div class="stack-card">
                 <div class="stack-cat">Machine Learning</div>
                 <div class="stack-name">Scikit-Learn &amp; Joblib</div>
-                <div class="stack-desc">Pipeline OneHotEncoder + RandomForestRegressor (kompresi model 3,5 MB).</div>
+                <div class="stack-desc">Pipeline OneHotEncoder + RandomForestClassifier balanced (kompresi model ~680 KB).</div>
             </div>
             <div class="stack-card">
                 <div class="stack-cat">Visualization</div>
                 <div class="stack-name">Plotly Graph Objects</div>
-                <div class="stack-desc">Grafik interaktif kustom dengan hierarki judul, label langsung, dan tema adaptif.</div>
+                <div class="stack-desc">Grafik interaktif kustom dengan hierarki judul, label langsung, zona risiko, dan tema adaptif.</div>
             </div>
             <div class="stack-card">
                 <div class="stack-cat">Web App &amp; UI</div>
@@ -1089,9 +1249,9 @@ with tab4:
     st.divider()
     st.subheader("Cara Menduplikasi Project Ini di Google Colab (Ramah Pemula)")
     st.markdown(
-        """
+        f"""
         <div class="insight-card">
-        <p style="margin-top:0;"><b>Opsi Cepat — Gunakan Notebook Siap Pakai (<code>kaggle_colab_github_streamlit.ipynb</code>):</b></p>
+        <p style="margin-top:0;"><b>Opsi Cepat — Gunakan Notebook Siap Pakai (<code>{NOTEBOOK_NAME}</code>):</b></p>
         <ol style="margin:0 0 12px 0; padding-left:18px; line-height:1.7;">
             <li>Klik tombol <b>Buka Notebook di Google Colab</b> di bawah, lalu pilih <i>File &rarr; Save a copy in Drive</i>.</li>
             <li>Buat repo kosong &amp; Personal Access Token di GitHub, lalu simpan di <b>Colab Secrets</b> dengan nama <code>GITHUB_TOKEN</code> (aktifkan toggle <i>Notebook access</i>).</li>
@@ -1109,8 +1269,8 @@ with tab4:
             '''import base64, subprocess
 from google.colab import userdata
 
-USERNAME = "username_github_kamu"
-REPO = "nama_repo_kamu"
+USERNAME = "iiijul"
+REPO = "analisissdmjul"
 CLEAN_URL = f"https://github.com/{USERNAME}/{REPO}.git"
 
 # Pastikan remote origin bersih (tanpa token di .git/config)
@@ -1120,7 +1280,7 @@ subprocess.run(["git", "config", "--global", "user.email", f"{USERNAME}@users.no
 
 subprocess.run(["git", "add", "."], check=True)
 if subprocess.run(["git", "diff", "--cached", "--quiet"]).returncode != 0:
-    subprocess.run(["git", "commit", "-m", "Deploy Superstore Analytics & Profit Predictor"], check=True)
+    subprocess.run(["git", "commit", "-m", "Deploy IBM HR Analytics & Attrition Predictor"], check=True)
 subprocess.run(["git", "branch", "-M", "main"], check=True)
 
 # Kirim token sementara lewat HTTP header (tidak tersimpan di disk/log)
@@ -1134,7 +1294,7 @@ del token, auth_b64''',
             language="python",
         )
 
-    colab_url = "https://colab.research.google.com/github/iiijul/streamlit_app/blob/main/kaggle_colab_github_streamlit.ipynb"
+    colab_url = f"https://colab.research.google.com/github/iiijul/analisissdmjul/blob/main/{NOTEBOOK_NAME}"
     btn_c1, btn_c2, btn_c3 = st.columns(3)
     btn_c1.link_button("Buka Notebook di Google Colab", colab_url, icon=":material/rocket_launch:", use_container_width=True)
     btn_c2.link_button(
